@@ -1,0 +1,36 @@
+# Ignore data, models, and environment
+data/
+checkpoints/
+logs/
+*.npy
+*.keras
+*.h5
+*.tflite
+*.onnx
+*.pb
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+venv/
+.venv/
+*.egg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Environment
+.env
+.env.local
