@@ -1,3 +1,6 @@
+import os
+os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
+
 import gradio as gr
 from api.main import app
 
