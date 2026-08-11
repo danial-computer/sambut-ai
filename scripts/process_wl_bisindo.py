@@ -16,8 +16,8 @@ import re
 import numpy as np
 import cv2
 
-# Set path import
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+# Set path import (root directory)
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import (
     INTENT_CLASSES, RAW_DATA_DIR, PROCESSED_DATA_DIR, 
