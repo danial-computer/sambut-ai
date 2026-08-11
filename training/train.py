@@ -20,7 +20,7 @@ from config import (
     LOGS_DIR,
     CHECKPOINTS_DIR
 )
-from pipeline.preprocessor import prepare_training_data
+from pipeline.preprocessor import Preprocessor
 from models.lstm_classifier import build_model
 
 logging.basicConfig(level=logging.INFO)
@@ -76,9 +76,16 @@ def main():
 
     # Load data
     logger.info(f"Loading data from {args.data_dir}...")
-    data = prepare_training_data(args.data_dir)
+    from pipeline.preprocessor import Preprocessor
+    preprocessor = Preprocessor()
+    data = preprocessor.prepare_training_data(args.data_dir)
     X_train, y_train = data['X_train'], data['y_train']
     X_val, y_val = data['X_val'], data['y_val']
+    
+    # Save fitted scaler for inference
+    scaler_path = os.path.join(args.checkpoint_dir, 'scaler.joblib')
+    preprocessor.save_scaler(scaler_path)
+    logger.info(f"Saved fitted scaler to {scaler_path}")
     
     logger.info(f"X_train shape: {X_train.shape}, y_train shape: {y_train.shape}")
     logger.info(f"X_val shape: {X_val.shape}, y_val shape: {y_val.shape}")

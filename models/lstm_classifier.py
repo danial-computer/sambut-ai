@@ -30,7 +30,7 @@ def build_model(input_shape, num_classes):
     """
     model = Sequential([
         Input(shape=input_shape),
-        Masking(mask_value=0.0),
+        Masking(mask_value=-99.0),
         Bidirectional(LSTM(LSTM_HIDDEN_SIZE, return_sequences=True, dropout=LSTM_DROPOUT)),
         Bidirectional(LSTM(LSTM_HIDDEN_SIZE, return_sequences=False, dropout=LSTM_DROPOUT)),
         Dense(DENSE_HIDDEN_SIZE, activation='relu'),

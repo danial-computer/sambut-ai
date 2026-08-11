@@ -58,14 +58,14 @@ class TestPreprocessor:
     """Tests for data preprocessing functions."""
 
     def test_pad_short_sequence(self):
-        """Short sequences should be zero-padded to SEQUENCE_LENGTH."""
+        """Short sequences should be padded with sentinel value (-99.0) to SEQUENCE_LENGTH."""
         from pipeline.preprocessor import pad_or_truncate
 
         short_seq = np.random.rand(10, TOTAL_FEATURE_DIM)
         result = pad_or_truncate(short_seq, SEQUENCE_LENGTH)
         assert result.shape == (SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
-        # Last 20 frames should be zeros
-        np.testing.assert_array_equal(result[10:], np.zeros((20, TOTAL_FEATURE_DIM)))
+        # Last 20 frames should be filled with -99.0 (sentinel for Masking layer)
+        np.testing.assert_array_equal(result[10:], np.full((20, TOTAL_FEATURE_DIM), -99.0))
 
     def test_truncate_long_sequence(self):
         """Long sequences should be truncated to SEQUENCE_LENGTH."""

@@ -105,7 +105,7 @@ else:
         "http://localhost:3001",
         "http://127.0.0.1:3000",
         "https://*.vercel.app",     # Production Vercel
-        "*",                        # Allow all for flexible HF Space deployment & integration
+        "https://*.hf.space",       # Hugging Face Spaces
     ]
 
 # ──────────────────────────────────────────────
@@ -141,10 +141,14 @@ SPEECH_INTENT_KEYWORDS = {
 # Selected subset of MediaPipe Face Mesh 468 landmarks
 # Focusing on eyebrows, eyes, mouth for expression recognition
 FACE_KEY_INDICES = [
-    # Eyebrows (6 points)
-    70, 63, 105, 66, 107, 55,       # Left eyebrow
-    # Eyes (6 points)
-    33, 160, 158, 133, 153, 144,    # Left eye
+    # Left eyebrow (3 points)
+    70, 105, 55,
+    # Right eyebrow (3 points)
+    300, 334, 285,
+    # Left eye (3 points)
+    33, 158, 144,
+    # Right eye (3 points)
+    362, 387, 380,
     # Mouth (8 points)
     61, 146, 91, 181, 84, 17, 314, 405,
 ]

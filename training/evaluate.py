@@ -15,7 +15,7 @@ from config import (
     LOGS_DIR,
     INTENT_CLASSES
 )
-from pipeline.preprocessor import prepare_training_data
+from pipeline.preprocessor import Preprocessor
 from models.lstm_classifier import load_trained_model
 
 logging.basicConfig(level=logging.INFO)
@@ -67,7 +67,13 @@ def main():
     model = load_trained_model(args.model_path)
 
     logger.info(f"Loading test data from {args.data_dir}...")
-    data = prepare_training_data(args.data_dir)
+    preprocessor = Preprocessor()
+    # Load the same scaler used during training for consistent evaluation
+    scaler_path = os.path.join(os.path.dirname(args.model_path), 'scaler.joblib')
+    if os.path.exists(scaler_path):
+        preprocessor.load_scaler(scaler_path)
+        logger.info(f"Loaded scaler from {scaler_path}")
+    data = preprocessor.prepare_training_data(args.data_dir)
     X_test, y_test = data['X_test'], data['y_test']
     
     logger.info("Generating predictions...")

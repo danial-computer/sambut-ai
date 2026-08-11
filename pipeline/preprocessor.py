@@ -5,7 +5,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import GroupShuffleSplit
 import joblib
 
-from config import SEQUENCE_LENGTH, INTENT_CLASSES, TOTAL_FEATURE_DIM
+from config import SEQUENCE_LENGTH, INTENT_CLASSES, TOTAL_FEATURE_DIM, CHECKPOINTS_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ def pad_or_truncate(sequence: np.ndarray, target_length: int = SEQUENCE_LENGTH) 
     elif T > target_length:
         return sequence[:target_length, :]
     else:
-        padding = np.zeros((target_length - T, D))
+        padding = np.full((target_length - T, D), -99.0)
         return np.vstack([sequence, padding])
 
 
@@ -83,28 +83,38 @@ class Preprocessor:
         elif T > target_length:
             return sequence[:target_length, :]
         else:
-            padding = np.zeros((target_length - T, D))
+            padding = np.full((target_length - T, D), -99.0)
             return np.vstack([sequence, padding])
             
     def normalize_features(self, X_train: np.ndarray, X_val: np.ndarray = None, X_test: np.ndarray = None):
-        """Fits scaler on train, transforms train, val, test"""
-        # X is (N, T, D). Flatten to (N*T, D) for scaling
+        """Fits scaler on train, transforms train, val, test. Preserves padding frames."""
+        PADDING_VALUE = -99.0
         N_train, T, D = X_train.shape
         X_train_flat = X_train.reshape(-1, D)
         
-        X_train_scaled = self.scaler.fit_transform(X_train_flat).reshape(N_train, T, D)
+        # Create mask for real (non-padding) frames
+        is_real = ~np.all(X_train_flat == PADDING_VALUE, axis=1)
         
-        result = {'train': X_train_scaled}
+        # Fit scaler only on real frames
+        self.scaler.fit(X_train_flat[is_real])
+        
+        # Scale all datasets, preserving padding
+        def scale_with_padding(X):
+            N = X.shape[0]
+            X_flat = X.reshape(-1, D)
+            is_real_mask = ~np.all(X_flat == PADDING_VALUE, axis=1)
+            X_scaled = np.full_like(X_flat, PADDING_VALUE)
+            if np.any(is_real_mask):
+                X_scaled[is_real_mask] = self.scaler.transform(X_flat[is_real_mask])
+            return X_scaled.reshape(N, T, D)
+        
+        result = {'train': scale_with_padding(X_train)}
         
         if X_val is not None:
-            N_val = X_val.shape[0]
-            X_val_scaled = self.scaler.transform(X_val.reshape(-1, D)).reshape(N_val, T, D)
-            result['val'] = X_val_scaled
+            result['val'] = scale_with_padding(X_val)
             
         if X_test is not None:
-            N_test = X_test.shape[0]
-            X_test_scaled = self.scaler.transform(X_test.reshape(-1, D)).reshape(N_test, T, D)
-            result['test'] = X_test_scaled
+            result['test'] = scale_with_padding(X_test)
             
         return result
         
@@ -141,6 +151,12 @@ class Preprocessor:
         
         logger.info("Normalizing features...")
         scaled_X = self.normalize_features(X_train, X_val, X_test)
+        
+        # Save scaler for inference use
+        scaler_path = os.path.join(str(CHECKPOINTS_DIR), 'scaler.joblib')
+        os.makedirs(os.path.dirname(scaler_path), exist_ok=True)
+        self.save_scaler(scaler_path)
+        logger.info(f"Scaler saved to {scaler_path}")
         
         return {
             'X_train': scaled_X['train'], 'y_train': y_train,

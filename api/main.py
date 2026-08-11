@@ -24,10 +24,14 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     # Startup
     logger.info("Initializing inference engines...")
-    model_path = os.path.join(CHECKPOINTS_DIR, "best_model.h5") if os.path.exists(CHECKPOINTS_DIR) else None
-    
-    if model_path and not os.path.exists(model_path):
-        model_path = None
+    # Support both .keras (new format) and .h5 (legacy format)
+    model_path = None
+    if os.path.exists(CHECKPOINTS_DIR):
+        for ext in ['best_model.keras', 'best_model.h5']:
+            candidate = os.path.join(CHECKPOINTS_DIR, ext)
+            if os.path.exists(candidate):
+                model_path = candidate
+                break
         
     app.state.sign_inference = SignLanguageInference(model_path=model_path)
     app.state.speech_parser = SpeechIntentParser()

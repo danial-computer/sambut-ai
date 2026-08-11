@@ -20,7 +20,14 @@ def horizontal_flip(sequence: np.ndarray) -> np.ndarray:
     Flip the x-coordinates of all landmarks (mirror gesture).
     
     In our feature vector, coordinates are stored as [x, y, z, x, y, z, ...].
-    We negate every x-coordinate (index 0, 3, 6, ...) for non-zero landmarks.
+    We negate every x-coordinate AND swap left/right hand landmark blocks
+    to maintain anatomical correctness.
+    
+    Feature layout per frame:
+        [0:63]   Left hand  (21 landmarks × 3 coords)
+        [63:126] Right hand (21 landmarks × 3 coords)
+        [126:201] Pose       (25 landmarks × 3 coords)
+        [201:261] Face       (20 landmarks × 3 coords)
     
     Args:
         sequence: Array of shape (T, feature_dim)
@@ -29,9 +36,18 @@ def horizontal_flip(sequence: np.ndarray) -> np.ndarray:
         Flipped sequence with same shape.
     """
     flipped = sequence.copy()
+    
+    # 1. Swap left hand (0:63) and right hand (63:126) blocks
+    left_hand = flipped[:, 0:63].copy()
+    right_hand = flipped[:, 63:126].copy()
+    flipped[:, 0:63] = right_hand
+    flipped[:, 63:126] = left_hand
+    
+    # 2. Negate all x-coordinates (indices 0, 3, 6, ...) for non-zero landmarks
     for i in range(0, flipped.shape[1], 3):
         mask = flipped[:, i] != 0
         flipped[mask, i] = -flipped[mask, i]
+    
     return flipped
 
 
