@@ -34,6 +34,50 @@ A bundle is loaded only when `SAMBUT_MODEL_PATH` names a real Keras artifact acc
 
 The R0 `SIGN_UNKNOWN` behavior is threshold rejection, not a fabricated supervised class. Legacy five-class speech/sign behavior is not mounted in the production API.
 
+## Only supported training path
+
+No dataset is bundled and no public dataset inspected for P7B.1 contained all
+three exact R0 semantics. Do not rename unrelated signs to fill the gap. Until
+qualified sign validation is recorded, collected samples must use the status
+`UNVALIDATED_R0_SIGN_RESPONSE_VOCABULARY`, never “validated BISINDO”.
+
+1. Copy `examples/sign_definitions.example.json` outside the repository and
+   fill every reference/validator/consent field without inventing a sign.
+2. Collect consented human recordings, one explicit class and signer at a time:
+
+```powershell
+python -m data_collector.collector --class SIGN_YES --signer-id signer01 `
+  --consent-confirmed --consent-reference consent-001 `
+  --sign-definitions C:\path\sign_definitions.json `
+  --sign-definition-id r0-yes-v1 --output-dir C:\path\dataset `
+  --samples 10 --duration 2.5 --retain-raw
+```
+
+3. Collect a separate OOD manifest using real, consented neutral/no-sign,
+   incomplete-motion, and ordinary unrelated hand-movement inputs. OOD samples
+   are rejection evidence, not linguistic labels. Use
+   `python -m data_collector.ood_collector --help` for the consent-gated tool.
+4. Run the only prepare→train→evaluate→package command:
+
+```powershell
+python -m training.run_pipeline --dataset-root C:\path\dataset `
+  --manifest C:\path\dataset\dataset_manifest.csv `
+  --sign-definitions C:\path\sign_definitions.json `
+  --ood-manifest C:\path\dataset\ood_manifest.csv `
+  --output-dir C:\path\bundle --model-version r0-YYYYMMDD.1
+```
+
+The command refuses synthetic/kinematic provenance, invalid 30×261 samples,
+missing consent traces, incomplete class/split coverage, source/augmentation
+leakage, and incomplete OOD coverage. It splits originals before any optional
+augmentation, fits the scaler on training data only, selects UNKNOWN threshold
+from validation plus OOD evidence, writes the exact `.keras` bundle contract,
+and records deterministic held-out evaluation. Horizontal mirroring is disabled
+because semantic preservation has not been established for the R0 vocabulary.
+
+Everything under `legacy/unsafe_experiments/` is audit-only and forbidden for
+production training or evidence.
+
 ## Scope and persistence
 
 Sessions live in process memory for the single-instance preliminary demo and expire after the configured TTL. A process restart clears them. Tokens and IDs are opaque; raw video, KTP/KK data, NIK, BPJS numbers, and clinical history are not stored. Browser frames are processed only when a valid model is ready and are not persisted.

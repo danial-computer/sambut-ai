@@ -15,6 +15,7 @@ numpy>=1.26,<2.0
 # ML / Deep Learning
 tensorflow>=2.16,<2.18
 scikit-learn==1.5.*
+matplotlib==3.*
 
 # Utilities
 python-dotenv==1.0.*

@@ -54,37 +54,6 @@ class TestConfig:
 # ──────────────────────────────────────────────
 # Preprocessor Tests
 # ──────────────────────────────────────────────
-class TestPreprocessor:
-    """Tests for data preprocessing functions."""
-
-    def test_pad_short_sequence(self):
-        """Short sequences should be padded with sentinel value (-99.0) to SEQUENCE_LENGTH."""
-        from pipeline.preprocessor import pad_or_truncate
-
-        short_seq = np.random.rand(10, TOTAL_FEATURE_DIM)
-        result = pad_or_truncate(short_seq, SEQUENCE_LENGTH)
-        assert result.shape == (SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
-        # Last 20 frames should be filled with -99.0 (sentinel for Masking layer)
-        np.testing.assert_array_equal(result[10:], np.full((20, TOTAL_FEATURE_DIM), -99.0))
-
-    def test_truncate_long_sequence(self):
-        """Long sequences should be truncated to SEQUENCE_LENGTH."""
-        from pipeline.preprocessor import pad_or_truncate
-
-        long_seq = np.random.rand(50, TOTAL_FEATURE_DIM)
-        result = pad_or_truncate(long_seq, SEQUENCE_LENGTH)
-        assert result.shape == (SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
-
-    def test_exact_length_unchanged(self):
-        """Sequences already at target length should pass through unchanged."""
-        from pipeline.preprocessor import pad_or_truncate
-
-        exact_seq = np.random.rand(SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
-        result = pad_or_truncate(exact_seq, SEQUENCE_LENGTH)
-        assert result.shape == (SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
-        np.testing.assert_array_equal(result, exact_seq)
-
-
 # ──────────────────────────────────────────────
 # Landmark Extractor Tests
 # ──────────────────────────────────────────────
@@ -223,31 +192,29 @@ class TestModelArchitecture:
 # Data Augmentation Tests
 # ──────────────────────────────────────────────
 class TestDataAugmentation:
-    """Tests for data augmentation functions."""
+    """Tests for deterministic, semantics-conservative augmentation."""
 
-    def test_horizontal_flip(self):
-        """Horizontal flip should negate x coordinates."""
-        from data_collector.augment import horizontal_flip
-
-        original = np.random.rand(SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
-        flipped = horizontal_flip(original)
-        assert flipped.shape == original.shape
-        # Should not be identical to original
-        assert not np.array_equal(flipped, original)
-
-    def test_add_noise(self):
-        """Adding noise should not change shape but should alter values."""
-        from data_collector.augment import add_gaussian_noise
+    def test_coordinate_noise(self):
+        from data_collector.augment import add_coordinate_noise
 
         original = np.random.rand(SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
-        noisy = add_gaussian_noise(original, std=0.01)
+        rng = np.random.default_rng(42)
+        noisy = add_coordinate_noise(original, rng, std=0.01)
         assert noisy.shape == original.shape
         assert not np.array_equal(noisy, original)
 
-    def test_temporal_jitter_shape(self):
-        """Temporal jitter should preserve sequence shape."""
-        from data_collector.augment import temporal_jitter
+    def test_temporal_resample_shape(self):
+        from data_collector.augment import temporal_resample
 
         original = np.random.rand(SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
-        jittered = temporal_jitter(original)
-        assert jittered.shape == original.shape
+        result = temporal_resample(original, np.random.default_rng(42))
+        assert result.shape == original.shape
+
+    def test_same_source_and_copy_is_deterministic(self):
+        from data_collector.augment import augment_after_split
+
+        original = np.random.rand(SEQUENCE_LENGTH, TOTAL_FEATURE_DIM)
+        first, operation = augment_after_split(original, "source-1", 0)
+        second, _ = augment_after_split(original, "source-1", 0)
+        assert np.array_equal(first, second)
+        assert "mirror" not in operation

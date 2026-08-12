@@ -1,0 +1,34 @@
+{
+  "definitions": [
+    {
+      "id": "r0-yes-v1",
+      "class": "SIGN_YES",
+      "reference": "EVIDENCE_REQUIRED",
+      "validator": "EVIDENCE_REQUIRED",
+      "regional_note": "EVIDENCE_REQUIRED",
+      "validation_status": "UNVALIDATED_R0_SIGN_RESPONSE_VOCABULARY",
+      "consent_reference": "EVIDENCE_REQUIRED",
+      "date": "EVIDENCE_REQUIRED"
+    },
+    {
+      "id": "r0-no-v1",
+      "class": "SIGN_NO",
+      "reference": "EVIDENCE_REQUIRED",
+      "validator": "EVIDENCE_REQUIRED",
+      "regional_note": "EVIDENCE_REQUIRED",
+      "validation_status": "UNVALIDATED_R0_SIGN_RESPONSE_VOCABULARY",
+      "consent_reference": "EVIDENCE_REQUIRED",
+      "date": "EVIDENCE_REQUIRED"
+    },
+    {
+      "id": "r0-help-v1",
+      "class": "SIGN_HELP",
+      "reference": "EVIDENCE_REQUIRED",
+      "validator": "EVIDENCE_REQUIRED",
+      "regional_note": "EVIDENCE_REQUIRED",
+      "validation_status": "UNVALIDATED_R0_SIGN_RESPONSE_VOCABULARY",
+      "consent_reference": "EVIDENCE_REQUIRED",
+      "date": "EVIDENCE_REQUIRED"
+    }
+  ]
+}
