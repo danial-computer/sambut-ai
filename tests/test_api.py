@@ -1,188 +1,210 @@
-"""
-Tests for SAMBUT FastAPI endpoints.
-Run with: pytest tests/test_api.py -v
-"""
+from __future__ import annotations
 
-import sys
+from uuid import uuid4
+
 import pytest
-import numpy as np
-from pathlib import Path
-
-# Ensure project root is in path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 from fastapi.testclient import TestClient
+
 from api.main import app
 
 
 @pytest.fixture
 def client():
-    with TestClient(app) as c:
-        yield c
+    with TestClient(app) as value:
+        yield value
 
 
-# ──────────────────────────────────────────────
-# Health Check
-# ──────────────────────────────────────────────
-class TestHealthEndpoint:
-    """Tests for GET /health."""
-
-    def test_health_returns_200(self, client):
-        response = client.get("/health")
-        assert response.status_code == 200
-
-    def test_health_response_structure(self, client):
-        response = client.get("/health")
-        data = response.json()
-        assert "status" in data
-        assert "model_loaded" in data
-        assert "version" in data
-        assert "supported_intents" in data
-
-    def test_health_lists_all_intents(self, client):
-        response = client.get("/health")
-        data = response.json()
-        expected_intents = ["YA", "TIDAK", "TERIMA_KASIH", "SAKIT", "TOLONG"]
-        assert data["supported_intents"] == expected_intents
+@pytest.fixture
+def session(client):
+    created = client.post("/api/v1/sessions").json()
+    joined = client.post(
+        f"/api/v1/sessions/{created['session_id']}/join",
+        json={"join_code": created["join_code"]},
+    ).json()
+    return {**created, **joined}
 
 
-# ──────────────────────────────────────────────
-# Sign Language Prediction
-# ──────────────────────────────────────────────
-class TestSignPrediction:
-    """Tests for POST /api/v1/sign/predict."""
-
-    def _make_dummy_landmarks(self, num_frames: int = 30, feature_dim: int = 261):
-        """Create dummy landmark data for testing."""
-        return {
-            "session_id": "test_session_001",
-            "landmarks": [
-                [float(x) for x in np.random.rand(feature_dim)]
-                for _ in range(num_frames)
-            ],
-        }
-
-    def test_predict_returns_200(self, client):
-        payload = self._make_dummy_landmarks()
-        response = client.post("/api/v1/sign/predict", json=payload)
-        assert response.status_code == 200
-
-    def test_predict_response_structure(self, client):
-        payload = self._make_dummy_landmarks()
-        response = client.post("/api/v1/sign/predict", json=payload)
-        data = response.json()
-        assert "status" in data
-        assert "intent" in data
-        assert "confidence" in data
-        assert "is_reliable" in data
-        assert "session_id" in data
-
-    def test_predict_returns_valid_intent(self, client):
-        payload = self._make_dummy_landmarks()
-        response = client.post("/api/v1/sign/predict", json=payload)
-        data = response.json()
-        valid_intents = ["YA", "TIDAK", "TERIMA_KASIH", "SAKIT", "TOLONG", "UNKNOWN"]
-        assert data["intent"] in valid_intents
-
-    def test_predict_confidence_range(self, client):
-        payload = self._make_dummy_landmarks()
-        response = client.post("/api/v1/sign/predict", json=payload)
-        data = response.json()
-        assert 0.0 <= data["confidence"] <= 1.0
-
-    def test_predict_preserves_session_id(self, client):
-        payload = self._make_dummy_landmarks()
-        payload["session_id"] = "my_custom_session"
-        response = client.post("/api/v1/sign/predict", json=payload)
-        data = response.json()
-        assert data["session_id"] == "my_custom_session"
-
-    def test_predict_empty_landmarks_fails(self, client):
-        payload = {"session_id": "test", "landmarks": []}
-        response = client.post("/api/v1/sign/predict", json=payload)
-        assert response.status_code in [400, 422]
-
-    def test_predict_wrong_feature_dim_fails(self, client):
-        payload = {
-            "session_id": "test",
-            "landmarks": [[0.1, 0.2, 0.3]],  # Wrong dimension
-        }
-        response = client.post("/api/v1/sign/predict", json=payload)
-        assert response.status_code in [400, 422]
+def auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
 
 
-# ──────────────────────────────────────────────
-# Speech Parsing
-# ──────────────────────────────────────────────
-class TestSpeechParsing:
-    """Tests for POST /api/v1/speech/parse."""
-
-    def test_parse_returns_200(self, client):
-        payload = {"session_id": "test", "text": "ada keluhan apa?"}
-        response = client.post("/api/v1/speech/parse", json=payload)
-        assert response.status_code == 200
-
-    def test_parse_response_structure(self, client):
-        payload = {"session_id": "test", "text": "ada keluhan apa?"}
-        response = client.post("/api/v1/speech/parse", json=payload)
-        data = response.json()
-        assert "status" in data
-        assert "intent" in data
-        assert "confidence" in data
-        assert "matched_keywords" in data
-        assert "session_id" in data
-
-    def test_parse_detects_keluhan_intent(self, client):
-        payload = {"session_id": "test", "text": "ada keluhan apa yang dirasakan?"}
-        response = client.post("/api/v1/speech/parse", json=payload)
-        data = response.json()
-        assert data["intent"] == "TANYA_KELUHAN"
-        assert data["confidence"] > 0.0
-
-    def test_parse_detects_bpjs_intent(self, client):
-        payload = {"session_id": "test", "text": "apakah pakai BPJS atau umum?"}
-        response = client.post("/api/v1/speech/parse", json=payload)
-        data = response.json()
-        assert data["intent"] == "TANYA_BPJS"
-
-    def test_parse_detects_status_pasien_intent(self, client):
-        payload = {"session_id": "test", "text": "apakah sudah pernah berobat di sini?"}
-        response = client.post("/api/v1/speech/parse", json=payload)
-        data = response.json()
-        assert data["intent"] == "TANYA_STATUS_PASIEN"
-
-    def test_parse_unknown_text(self, client):
-        payload = {"session_id": "test", "text": "cuaca hari ini cerah sekali"}
-        response = client.post("/api/v1/speech/parse", json=payload)
-        data = response.json()
-        assert data["intent"] == "UNKNOWN"
-        assert data["confidence"] == 0.0
-
-    def test_parse_preserves_session_id(self, client):
-        payload = {"session_id": "sesi_123", "text": "ada keluhan?"}
-        response = client.post("/api/v1/speech/parse", json=payload)
-        data = response.json()
-        assert data["session_id"] == "sesi_123"
-
-    def test_parse_empty_text(self, client):
-        payload = {"session_id": "test", "text": ""}
-        response = client.post("/api/v1/speech/parse", json=payload)
-        data = response.json()
-        assert data["intent"] == "UNKNOWN"
+def event(client, session, token, event_type, version, payload=None, event_id=None):
+    return client.post(
+        f"/api/v1/sessions/{session['session_id']}/events",
+        headers=auth(token),
+        json={
+            "event_type": event_type,
+            "client_event_id": event_id or str(uuid4()),
+            "expected_version": version,
+            "payload": payload or {},
+        },
+    )
 
 
-# ──────────────────────────────────────────────
-# CORS
-# ──────────────────────────────────────────────
-class TestCORS:
-    """Tests for CORS configuration."""
+def test_health_is_truthful(client):
+    body = client.get("/health").json()
+    assert body["model_loaded"] is False
+    assert body["model_version"] is None
+    assert body["supported_intents"] == ["SIGN_YES", "SIGN_NO", "SIGN_HELP", "SIGN_UNKNOWN"]
 
-    def test_cors_allows_localhost_3000(self, client):
-        response = client.options(
-            "/health",
-            headers={
-                "Origin": "http://localhost:3000",
-                "Access-Control-Request-Method": "GET",
-            },
-        )
-        assert response.status_code == 200
+
+def test_ready_is_false_without_artifact(client):
+    body = client.get("/ready").json()
+    assert body["ready"] is False
+    assert body["reason"] == "MODEL_NOT_CONFIGURED"
+
+
+def test_missing_model_is_deterministically_unavailable(client):
+    payload = {"session_id": "same", "landmarks": [[0.0] * 261 for _ in range(30)]}
+    results = [client.post("/api/v1/sign/predict", json=payload).json() for _ in range(20)]
+    assert {item["status"] for item in results} == {"MODEL_UNAVAILABLE"}
+    assert all(item["intent"] is None and item["confidence"] is None for item in results)
+
+
+def test_create_session_uses_opaque_credentials(client):
+    body = client.post("/api/v1/sessions").json()
+    assert len(body["session_id"]) >= 16
+    assert len(body["staff_token"]) >= 32
+    assert len(body["join_code"]) == 8
+    assert body["snapshot"]["workflow_state"] == "SESSION_START"
+
+
+def test_join_rejects_wrong_code(client):
+    created = client.post("/api/v1/sessions").json()
+    response = client.post(f"/api/v1/sessions/{created['session_id']}/join", json={"join_code": "WRONG00"})
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "INVALID_ROLE"
+
+
+def test_join_and_get_snapshot(session, client):
+    response = client.get(
+        f"/api/v1/sessions/{session['session_id']}", headers=auth(session["user_token"])
+    )
+    assert response.status_code == 200
+    assert response.json()["workflow_state"] == "SESSION_START"
+
+
+def test_get_rejects_missing_token(session, client):
+    response = client.get(f"/api/v1/sessions/{session['session_id']}")
+    assert response.status_code == 403
+
+
+def test_staff_starts_treatment_question(session, client):
+    response = event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0)
+    assert response.status_code == 200
+    assert response.json()["snapshot"]["workflow_state"] == "PURPOSE_TREATMENT_CHECK"
+
+
+def test_user_cannot_start_treatment_question(session, client):
+    response = event(client, session, session["user_token"], "QUESTION_SENT_TREATMENT", 0)
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "INVALID_ROLE"
+
+
+def test_duplicate_event_is_idempotent(session, client):
+    event_id = str(uuid4())
+    first = event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0, event_id=event_id)
+    second = event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0, event_id=event_id)
+    assert first.json()["snapshot"]["version"] == 1
+    assert second.json()["snapshot"]["version"] == 1
+    assert second.json()["duplicate"] is True
+
+
+def test_stale_event_returns_current_snapshot(session, client):
+    event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0)
+    response = event(client, session, session["user_token"], "HUMAN_HELP_REQUESTED", 0)
+    assert response.status_code == 409
+    assert response.json()["detail"]["snapshot"]["version"] == 1
+
+
+def test_text_fallback_reaches_staff_snapshot(session, client):
+    started = event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0).json()
+    response = event(
+        client,
+        session,
+        session["user_token"],
+        "USER_TEXT_SUBMITTED",
+        started["snapshot"]["version"],
+        {"text": "Saya ingin mengurus rujukan"},
+    )
+    assert response.json()["snapshot"]["exact_text"] == "Saya ingin mengurus rujukan"
+    assert response.json()["snapshot"]["workflow_state"] == "PURPOSE_TREATMENT_CHECK"
+
+
+def test_text_is_length_limited(session, client):
+    started = event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0).json()
+    response = event(
+        client, session, session["user_token"], "USER_TEXT_SUBMITTED", started["snapshot"]["version"], {"text": "x" * 501}
+    )
+    assert response.status_code == 422
+
+
+def test_session_prediction_is_unavailable_and_holds_state(session, client):
+    started = event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0).json()
+    response = client.post(
+        f"/api/v1/sessions/{session['session_id']}/sign/predict",
+        headers=auth(session["user_token"]),
+        json={
+            "client_event_id": str(uuid4()),
+            "expected_version": started["snapshot"]["version"],
+            "landmarks": [[0.0] * 261 for _ in range(30)],
+        },
+    )
+    assert response.json()["status"] == "MODEL_UNAVAILABLE"
+    current = client.get(
+        f"/api/v1/sessions/{session['session_id']}", headers=auth(session["staff_token"])
+    ).json()
+    assert current["workflow_state"] == "PURPOSE_TREATMENT_CHECK"
+    assert current["version"] == 1
+
+
+def test_prediction_requires_exactly_one_input(session, client):
+    response = client.post(
+        f"/api/v1/sessions/{session['session_id']}/sign/predict",
+        headers=auth(session["user_token"]),
+        json={"client_event_id": str(uuid4()), "expected_version": 0},
+    )
+    assert response.status_code == 422
+
+
+def test_user_websocket_receives_authoritative_snapshot(session, client):
+    url = f"/api/v1/sessions/{session['session_id']}/ws?token={session['user_token']}"
+    with client.websocket_connect(url) as websocket:
+        message = websocket.receive_json()
+        assert message["type"] == "SNAPSHOT"
+        assert message["snapshot"]["user_connected"] is True
+
+
+def test_websocket_rejects_bad_token(session, client):
+    with pytest.raises(Exception):
+        with client.websocket_connect(f"/api/v1/sessions/{session['session_id']}/ws?token=bad"):
+            pass
+
+
+def test_cors_allows_locked_local_origin(client):
+    response = client.options(
+        "/health",
+        headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET"},
+    )
+    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_cors_does_not_reflect_unknown_origin(client):
+    response = client.options(
+        "/health",
+        headers={"Origin": "https://attacker.example", "Access-Control-Request-Method": "GET"},
+    )
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_full_manual_recovery_to_complete(session, client):
+    version = event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0).json()["snapshot"]["version"]
+    version = event(client, session, session["user_token"], "USER_TEXT_SUBMITTED", version, {"text": "rujukan"}).json()["snapshot"]["version"]
+    version = event(client, session, session["staff_token"], "STAFF_MANUAL_RESPONSE_ACCEPTED", version, {"purpose": "REFERRAL"}).json()["snapshot"]["version"]
+    version = event(client, session, session["staff_token"], "IDENTITY_DOCUMENT_RECEIVED", version).json()["snapshot"]["version"]
+    version = event(client, session, session["staff_token"], "INSURANCE_NOT_USED", version).json()["snapshot"]["version"]
+    version = event(client, session, session["staff_token"], "NEXT_STEP_SENT", version, {"instruction": "Silakan menunggu di Ruang Tunggu Poli Umum."}).json()["snapshot"]["version"]
+    version = event(client, session, session["user_token"], "NEXT_STEP_ACKNOWLEDGED", version).json()["snapshot"]["version"]
+    completed = event(client, session, session["staff_token"], "SESSION_COMPLETED", version).json()["snapshot"]
+    assert completed["workflow_state"] == "COMPLETE"
+    assert completed["resolved_purpose"] == "REFERRAL"

@@ -26,15 +26,13 @@ for _dir in [DATA_DIR, RAW_DATA_DIR, PROCESSED_DATA_DIR, CHECKPOINTS_DIR, LOGS_D
 # Intent Definitions
 # ──────────────────────────────────────────────
 INTENT_CLASSES = [
-    "YA",
-    "TIDAK",
-    "TERIMA_KASIH",
-    "SAKIT",
-    "TOLONG",
+    "SIGN_YES",
+    "SIGN_NO",
+    "SIGN_HELP",
 ]
 
 NUM_CLASSES = len(INTENT_CLASSES)
-UNKNOWN_LABEL = "UNKNOWN"
+UNKNOWN_LABEL = "SIGN_UNKNOWN"
 
 # Intent index mapping
 INTENT_TO_IDX = {intent: idx for idx, intent in enumerate(INTENT_CLASSES)}
@@ -101,40 +99,20 @@ if _cors_env:
     CORS_ORIGINS = [origin.strip() for origin in _cors_env.split(",") if origin.strip()]
 else:
     CORS_ORIGINS = [
-        "http://localhost:3000",    # Next.js dev
+        "http://localhost:3000",
         "http://localhost:3001",
         "http://127.0.0.1:3000",
-        "https://*.vercel.app",     # Production Vercel
-        "https://*.hf.space",       # Hugging Face Spaces
+        "http://127.0.0.1:3001",
     ]
+
+SESSION_TTL_SECONDS = int(os.getenv("SAMBUT_SESSION_TTL_SECONDS", "1800"))
+MAX_TEXT_LENGTH = int(os.getenv("SAMBUT_MAX_TEXT_LENGTH", "500"))
+MAX_REQUEST_BYTES = int(os.getenv("SAMBUT_MAX_REQUEST_BYTES", "12000000"))
+MODEL_PATH = os.getenv("SAMBUT_MODEL_PATH", "").strip() or None
 
 # ──────────────────────────────────────────────
 # Speech-to-Intent (STT) Keyword Maps
 # ──────────────────────────────────────────────
-# Maps keywords in petugas' speech to system intents
-SPEECH_INTENT_KEYWORDS = {
-    "TANYA_STATUS_PASIEN": [
-        "pasien baru", "pasien lama", "sudah pernah", "pertama kali",
-        "pernah berobat", "pernah datang",
-    ],
-    "TANYA_KELUHAN": [
-        "keluhan", "sakit apa", "apa yang dirasakan", "ada keluhan",
-        "bagian mana", "yang sakit", "sakitnya dimana",
-    ],
-    "TANYA_BPJS": [
-        "bpjs", "kartu", "asuransi", "jaminan", "umum",
-    ],
-    "KONFIRMASI": [
-        "benar", "betul", "yakin", "iya", "ya kan", "setuju",
-    ],
-    "INSTRUKSI_TUNGGU": [
-        "tunggu", "sabar", "sebentar", "antri", "giliran",
-    ],
-    "INSTRUKSI_MASUK": [
-        "masuk", "silakan", "ruangan", "dokter",
-    ],
-}
-
 # ──────────────────────────────────────────────
 # Face Mesh Key Indices (for expression detection)
 # ──────────────────────────────────────────────

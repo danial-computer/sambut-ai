@@ -42,8 +42,8 @@ class TestConfig:
         assert NUM_CLASSES == len(INTENT_CLASSES)
 
     def test_intent_classes_content(self):
-        """Verify the 5 MVP intents are defined."""
-        expected = {"YA", "TIDAK", "TERIMA_KASIH", "SAKIT", "TOLONG"}
+        """Verify the three recognized R0 classes are defined."""
+        expected = {"SIGN_YES", "SIGN_NO", "SIGN_HELP"}
         assert set(INTENT_CLASSES) == expected
 
     def test_sequence_length(self):
@@ -214,7 +214,7 @@ class TestModelArchitecture:
         intent, confidence, is_reliable = predict_with_confidence(
             model, dummy_seq, threshold=1.0  # Impossible threshold
         )
-        assert intent == "UNKNOWN"
+        assert intent == "SIGN_UNKNOWN"
         assert is_reliable is False
 
 

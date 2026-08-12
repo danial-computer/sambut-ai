@@ -1,41 +1,29 @@
-from fastapi import APIRouter, HTTPException, Request
-from api.schemas import SignPredictionRequest, SignPredictionResponse
+from __future__ import annotations
+
 import numpy as np
-import logging
-from config import SEQUENCE_LENGTH, TOTAL_FEATURE_DIM
+from fastapi import APIRouter, Request
 
-logger = logging.getLogger(__name__)
+from api.domain import PredictionStatus
+from api.schemas import LegacySignPredictionRequest, SignPredictionResponse
 
-router = APIRouter(prefix="/sign", tags=["Sign Language"])
+router = APIRouter(prefix="/sign", tags=["R0 inference"])
+
 
 @router.post("/predict", response_model=SignPredictionResponse)
-async def predict_sign(request: SignPredictionRequest, req: Request):
-    inference_engine = req.app.state.sign_inference
-    
-    if not inference_engine.is_ready() and inference_engine.model_path is not None:
-        raise HTTPException(status_code=503, detail="Model is not loaded.")
-        
-    landmarks = [frame.root for frame in request.landmarks]
-    
-    if len(landmarks) != SEQUENCE_LENGTH:
-        raise HTTPException(status_code=400, detail=f"Expected {SEQUENCE_LENGTH} frames, got {len(landmarks)}")
-        
-    try:
-        landmark_array = np.array(landmarks, dtype=np.float32)
-        intent, confidence, is_reliable = inference_engine.predict(landmark_array)
-        
-        logger.info(f"Sign prediction for session {request.session_id}: {intent} (conf: {confidence:.2f})")
-        
+async def predict_sign(body: LegacySignPredictionRequest, request: Request):
+    """Compatibility endpoint. It is intentionally fail-closed without a valid R0 bundle."""
+    inference = request.app.state.sign_inference
+    if not inference.is_ready():
         return SignPredictionResponse(
-            status="success",
-            intent=intent,
-            confidence=confidence,
-            is_reliable=is_reliable,
-            session_id=request.session_id
+            status=PredictionStatus.MODEL_UNAVAILABLE,
+            intent=None,
+            confidence=None,
+            latency_ms=None,
         )
-    except ValueError as e:
-        logger.error(f"Validation error: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        logger.error(f"Inference error: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error during prediction.")
+    prediction = inference.predict(np.asarray([frame.root for frame in body.landmarks], dtype=np.float32))
+    return SignPredictionResponse(
+        status=prediction.status,
+        intent=prediction.intent,
+        confidence=prediction.confidence,
+        latency_ms=prediction.latency_ms,
+    )

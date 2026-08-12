@@ -1,73 +1,83 @@
+from __future__ import annotations
+
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-import uvicorn
-import os
 
-from config import (
-    API_PREFIX,
-    CORS_ORIGINS,
-    INTENT_CLASSES,
-    CHECKPOINTS_DIR,
-    API_HOST,
-    API_PORT
-)
-from api.routers import sign_router, speech_router
-from api.schemas import HealthResponse
-from api.inference import SignLanguageInference, SpeechIntentParser
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from api.inference import SignLanguageInference
+from api.routers import session_router, sign_router
+from api.schemas import HealthResponse, ReadyResponse
+from api.sessions import SessionService
+from api.websocket_manager import WebSocketManager
+from config import API_HOST, API_PORT, API_PREFIX, CORS_ORIGINS, MAX_REQUEST_BYTES
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
-    logger.info("Initializing inference engines...")
-    # Support both .keras (new format) and .h5 (legacy format)
-    model_path = None
-    if os.path.exists(CHECKPOINTS_DIR):
-        for ext in ['best_model.keras', 'best_model.h5']:
-            candidate = os.path.join(CHECKPOINTS_DIR, ext)
-            if os.path.exists(candidate):
-                model_path = candidate
-                break
-        
-    app.state.sign_inference = SignLanguageInference(model_path=model_path)
-    app.state.speech_parser = SpeechIntentParser()
-    logger.info("Engines initialized.")
-    
+    app.state.sign_inference = SignLanguageInference()
+    app.state.sessions = SessionService()
+    app.state.websockets = WebSocketManager()
     yield
-    # Shutdown
-    logger.info("Shutting down...")
+
 
 app = FastAPI(
-    title="SAMBUT AI API",
-    description="AI/ML Backend for BISINDO Sign Language Recognition at Puskesmas",
-    version="0.1.0",
-    lifespan=lifespan
+    title="SAMBUT R0 service",
+    description="Server-authoritative R0 workflow and fail-closed sign recognition",
+    version="0.2.0-p7b",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
+
+@app.middleware("http")
+async def request_size_limit(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > MAX_REQUEST_BYTES:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": {"code": "INVALID_MODEL_INPUT", "message": "Request is too large"}},
+        )
+    return await call_next(request)
+
+
+app.include_router(session_router.router, prefix=API_PREFIX)
 app.include_router(sign_router.router, prefix=API_PREFIX)
-app.include_router(speech_router.router, prefix=API_PREFIX)
+
 
 @app.get("/health", response_model=HealthResponse)
 async def health_check():
-    model_loaded = app.state.sign_inference.is_ready()
+    inference = app.state.sign_inference
     return HealthResponse(
         status="ok",
-        model_loaded=model_loaded,
-        version="0.1.0",
-        supported_intents=INTENT_CLASSES
+        model_loaded=inference.is_ready(),
+        model_version=inference.model_version,
+        model_sha256=inference.model_sha256,
+        version="0.2.0-p7b",
+        supported_intents=["SIGN_YES", "SIGN_NO", "SIGN_HELP", "SIGN_UNKNOWN"],
     )
 
+
+@app.get("/ready", response_model=ReadyResponse, status_code=200)
+async def ready_check():
+    inference = app.state.sign_inference
+    return ReadyResponse(
+        ready=inference.is_ready(),
+        reason=None if inference.is_ready() else inference.load_error,
+    )
+
+
 if __name__ == "__main__":
-    uvicorn.run("api.main:app", host=API_HOST, port=API_PORT, reload=True)
+    uvicorn.run("api.main:app", host=API_HOST, port=API_PORT)
