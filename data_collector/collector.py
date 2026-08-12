@@ -34,10 +34,14 @@ def collect(args: argparse.Namespace) -> None:
         raise SystemExit("collection refused: --consent-confirmed is required")
     signer_id = _safe_id(args.signer_id, "signer_id")
     consent_reference = _safe_id(args.consent_reference, "consent_reference")
-    definitions = load_sign_definitions(Path(args.sign_definitions))
+    definitions = load_sign_definitions(
+        Path(args.sign_definitions), require_training_ready=True
+    )
     definition = definitions.get(args.sign_definition_id)
     if not definition or definition["class"] != args.class_name:
         raise SystemExit("sign definition does not exist or does not match --class")
+    if definition["region"] != args.region:
+        raise SystemExit("sign definition region does not match --region")
 
     root = Path(args.output_dir).resolve()
     manifest_path = root / "dataset_manifest.csv"
@@ -122,6 +126,7 @@ def collect(args: argparse.Namespace) -> None:
                 sign_definition_id=definition["id"],
                 validation_status=definition["validation_status"],
                 consent_reference=consent_reference,
+                region=args.region,
                 collected_at=datetime.now(timezone.utc).isoformat(),
             ))
             accepted += 1
@@ -140,6 +145,7 @@ def main() -> None:
     parser.add_argument("--consent-reference", required=True)
     parser.add_argument("--sign-definitions", required=True)
     parser.add_argument("--sign-definition-id", required=True)
+    parser.add_argument("--region", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--samples", type=int, default=1)
     parser.add_argument("--duration", type=float, default=2.5)

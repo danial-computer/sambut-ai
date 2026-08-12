@@ -62,8 +62,7 @@ TOTAL_FEATURE_DIM = HAND_FEATURE_DIM + POSE_FEATURE_DIM + FACE_FEATURE_DIM  # 26
 # ──────────────────────────────────────────────
 # Sequence & Model Hyperparameters
 # ──────────────────────────────────────────────
-SEQUENCE_LENGTH = 30          # Number of frames per gesture sequence (~1 second at 30fps)
-CONFIDENCE_THRESHOLD = 0.70   # Below this → return UNKNOWN
+SEQUENCE_LENGTH = 30          # Number of frames sampled from each 2-3 second recording
 
 # LSTM Model
 LSTM_HIDDEN_SIZE = 128
@@ -82,7 +81,6 @@ TEST_SPLIT = 0.1
 # ──────────────────────────────────────────────
 # Data Collection
 # ──────────────────────────────────────────────
-SAMPLES_PER_INTENT = 50       # Minimum target samples per intent
 COLLECTION_FPS = 30           # Camera FPS for data collection
 COLLECTION_COUNTDOWN_SEC = 3  # Countdown before recording starts
 COLLECTION_RECORD_SEC = 2     # Duration of each recording in seconds

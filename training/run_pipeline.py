@@ -33,12 +33,13 @@ from training.dataset import (
 
 OOD_FIELDS = [
     "sample_id", "source_sample_id", "signer_id", "ood_type",
-    "landmark_path", "provenance", "consent_reference", "collected_at",
+    "landmark_path", "provenance", "consent_reference", "region",
+    "raw_video_path", "collected_at",
 ]
 REQUIRED_OOD_TYPES = {"neutral_no_sign", "incomplete_motion", "ordinary_hand_movement"}
 
 
-def _load_ood(path: Path, root: Path) -> tuple[np.ndarray, list[dict[str, str]]]:
+def _load_ood(path: Path, root: Path, target_region: str) -> tuple[np.ndarray, list[dict[str, str]]]:
     with path.open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         if reader.fieldnames != OOD_FIELDS:
@@ -57,6 +58,8 @@ def _load_ood(path: Path, root: Path) -> tuple[np.ndarray, list[dict[str, str]]]
             raise ValueError(f"synthetic OOD provenance forbidden: {row['sample_id']}")
         if not row["signer_id"] or not row["consent_reference"]:
             raise ValueError(f"OOD sample lacks signer/consent trace: {row['sample_id']}")
+        if row["region"] != target_region:
+            raise ValueError(f"OOD sample region mismatch: {row['sample_id']}")
         sample_path = (root / row["landmark_path"]).resolve()
         if root.resolve() not in sample_path.parents:
             raise ValueError(f"OOD path escapes dataset root: {row['sample_id']}")
@@ -96,6 +99,8 @@ def _select_threshold(target_probabilities: np.ndarray,
 
 
 def _save_confusion_matrix(matrix: np.ndarray, path: Path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     labels = INTENT_CLASSES + ["SIGN_UNKNOWN"]
@@ -133,7 +138,12 @@ def run(args: argparse.Namespace) -> None:
     output.mkdir(parents=True, exist_ok=True)
 
     rows = read_manifest(manifest_path)
-    definitions = load_sign_definitions(Path(args.sign_definitions).resolve())
+    definitions_path = Path(args.sign_definitions).resolve()
+    definitions = load_sign_definitions(definitions_path, require_training_ready=True)
+    if {definition["class"] for definition in definitions.values()} != set(INTENT_CLASSES):
+        raise ValueError("validated sign definitions must cover all three R0 classes")
+    if {definition["region"] for definition in definitions.values()} != {args.target_region}:
+        raise ValueError("all sign definitions must match --target-region")
     for row in rows:
         definition = definitions.get(row["sign_definition_id"])
         if not definition:
@@ -141,13 +151,19 @@ def run(args: argparse.Namespace) -> None:
         if (definition["class"] != row["class"]
                 or definition["validation_status"] != row["validation_status"]):
             raise ValueError(f"sign definition mismatch: {row['sample_id']}")
+        if row["region"] != args.target_region or definition["region"] != row["region"]:
+            raise ValueError(f"regional definition mismatch: {row['sample_id']}")
     if any(row["is_augmented"].lower() == "true" for row in rows):
         raise ValueError("canonical baseline requires original samples; augment only train after split")
     rows, split_protocol = assign_splits(rows)
+    dataset_manifest = output / "dataset_manifest.csv"
+    write_manifest(dataset_manifest, rows)
     split_manifest = output / "split_manifest.csv"
     write_manifest(split_manifest, rows)
     arrays = load_arrays(rows, dataset_root)
-    ood_raw, ood_rows = _load_ood(Path(args.ood_manifest).resolve(), dataset_root)
+    ood_raw, ood_rows = _load_ood(
+        Path(args.ood_manifest).resolve(), dataset_root, args.target_region
+    )
     x_train, y_train = arrays["train"]
     x_val, y_val = arrays["val"]
     x_test, y_test = arrays["test"]
@@ -210,6 +226,10 @@ def run(args: argparse.Namespace) -> None:
     ))
     fingerprint = manifest_fingerprint(rows, dataset_root)
     model_sha = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    validation_sha = hashlib.sha256(definitions_path.read_bytes()).hexdigest()
+    validation_reference = (
+        f"sha256:{validation_sha}#" + ",".join(sorted(definitions))
+    )
     evaluation = {
         "class_map": INTENT_CLASSES,
         "dataset": summarize(rows),
@@ -237,6 +257,7 @@ def run(args: argparse.Namespace) -> None:
         json.dumps(evaluation, indent=2, sort_keys=True), encoding="utf-8"
     )
     metadata = {
+        "artifact_purpose": "PRODUCTION",
         "model_version": args.model_version,
         "model_sha256": model_sha,
         "class_map": INTENT_CLASSES,
@@ -247,7 +268,11 @@ def run(args: argparse.Namespace) -> None:
         "training_data_fingerprint": fingerprint,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "evaluation_protocol": split_protocol,
+        "regional_variant": args.target_region,
+        "validation_evidence_reference": validation_reference,
         "evaluation": "evaluation.json",
+        "confusion_matrix": "confusion_matrix.png",
+        "dataset_manifest": "dataset_manifest.csv",
         "split_manifest": "split_manifest.csv",
     }
     (output / "model_metadata.json").write_text(
@@ -267,6 +292,7 @@ def main() -> None:
     parser.add_argument("--ood-manifest", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--model-version", required=True)
+    parser.add_argument("--target-region", required=True)
     parser.add_argument("--epochs", type=int, default=80)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--learning-rate", type=float, default=1e-3)

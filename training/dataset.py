@@ -20,9 +20,9 @@ def _class_coverage(rows: list[dict[str, str]], key: str) -> dict[str, set[str]]
     return coverage
 
 
-def assign_splits(rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], str]:
+def assign_splits(rows: list[dict[str, str]], *, test_only: bool = False) -> tuple[list[dict[str, str]], str]:
     """Prefer signer-independent; otherwise group by original source within class."""
-    validate_rows(rows)
+    validate_rows(rows, test_only=test_only)
     originals = [row for row in rows if row["is_augmented"].lower() != "true"]
     signer_coverage = _class_coverage(originals, "signer_id")
     complete_signers = sorted(

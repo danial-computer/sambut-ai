@@ -100,6 +100,8 @@ def collect(args: argparse.Namespace) -> None:
                 "landmark_path": str(feature_path.relative_to(root)).replace("\\", "/"),
                 "provenance": "controlled_consent_human_camera",
                 "consent_reference": consent,
+                "region": args.region,
+                "raw_video_path": raw_path,
                 "collected_at": datetime.now(timezone.utc).isoformat(),
             }
             exists = manifest.exists()
@@ -122,6 +124,7 @@ def main() -> None:
     parser.add_argument("--signer-id", required=True)
     parser.add_argument("--consent-confirmed", action="store_true")
     parser.add_argument("--consent-reference", required=True)
+    parser.add_argument("--region", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--samples", type=int, default=1)
     parser.add_argument("--duration", type=float, default=2.5)

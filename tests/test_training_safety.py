@@ -8,6 +8,7 @@ import pytest
 
 from config import INTENT_CLASSES
 from data_collector.augment import assert_parent_split, augment_after_split
+from api.inference import SignLanguageInference, validate_bundle_metadata
 from data_collector.manifest import load_sign_definitions, validate_rows
 from training.dataset import assign_splits, assert_no_leakage, load_arrays
 from training.run_pipeline import _select_threshold
@@ -30,10 +31,39 @@ def _record(class_name: str, signer: str, index: int) -> dict[str, str]:
         "landmark_path": f"landmarks/{sample}.npy",
         "raw_video_path": f"raw_video/{sample}.mp4",
         "sign_definition_id": f"definition-{class_name}",
-        "validation_status": "UNVALIDATED_R0_SIGN_RESPONSE_VOCABULARY",
+        "validation_status": "VALIDATED",
         "consent_reference": f"consent-{signer}",
+        "region": "Banten",
         "collected_at": "2026-08-12T00:00:00+00:00",
     }
+
+
+def _definition(**overrides) -> dict:
+    definition = {
+        "id": "r0-yes-v1",
+        "class": "SIGN_YES",
+        "meaning": "affirmative administrative response",
+        "reference": "validator-video-001",
+        "validator": "validator-001",
+        "validator_role": "Deaf BISINDO teacher",
+        "validator_affiliation": "community-001",
+        "region": "Banten",
+        "regional_note": "Banten variant",
+        "validation_status": "VALIDATED",
+        "permission_statement": "recording examples permitted for this prototype",
+        "date": "2026-08-12",
+        "exact_sign_form": "validator-controlled description",
+        "handedness": "validator-controlled",
+        "handshape": "validator-controlled",
+        "movement": "validator-controlled",
+        "orientation": "validator-controlled",
+        "location": "validator-controlled",
+        "non_manual_component": "validator-controlled",
+        "healthcare_context_appropriate": True,
+        "class_distinctness": True,
+    }
+    definition.update(overrides)
+    return definition
 
 
 def test_active_training_tree_has_no_synthetic_sign_generator() -> None:
@@ -56,6 +86,17 @@ def test_manifest_rejects_synthetic_provenance() -> None:
     row = _record("SIGN_YES", "signer01", 0)
     row["provenance"] = "synthetic kinematic pseudo_sign"
     with pytest.raises(ValueError, match="forbidden synthetic provenance"):
+        validate_rows([row])
+
+
+def test_manifest_rejects_unvalidated_or_regionless_sample() -> None:
+    row = _record("SIGN_YES", "signer01", 0)
+    row["validation_status"] = "NOT_VALIDATED"
+    with pytest.raises(ValueError, match="not validated"):
+        validate_rows([row])
+    row = _record("SIGN_YES", "signer01", 0)
+    row["region"] = ""
+    with pytest.raises(ValueError, match="missing region"):
         validate_rows([row])
 
 
@@ -100,18 +141,77 @@ def test_training_rejects_noncanonical_feature_shape(tmp_path: Path) -> None:
 
 def test_sign_definition_template_cannot_be_used_as_evidence(tmp_path: Path) -> None:
     path = tmp_path / "definitions.json"
-    path.write_text(json.dumps({"definitions": [{
-        "id": "r0-yes-v1",
-        "class": "SIGN_YES",
-        "reference": "EVIDENCE_REQUIRED",
-        "validator": "team-unqualified",
-        "regional_note": "Banten",
-        "validation_status": "UNVALIDATED_R0_SIGN_RESPONSE_VOCABULARY",
-        "consent_reference": "consent-1",
-        "date": "2026-08-12",
-    }]}), encoding="utf-8")
+    path.write_text(json.dumps({"definitions": [
+        _definition(reference="EVIDENCE_REQUIRED", validation_status="NOT_VALIDATED")
+    ]}), encoding="utf-8")
     with pytest.raises(ValueError, match="unresolved reference"):
         load_sign_definitions(path)
+
+
+def test_sign_definition_must_be_training_ready_when_requested(tmp_path: Path) -> None:
+    path = tmp_path / "definitions.json"
+    path.write_text(json.dumps({"definitions": [
+        _definition(validation_status="NEEDS_REVISION")
+    ]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="not training-ready"):
+        load_sign_definitions(path, require_training_ready=True)
+
+
+def test_production_loader_rejects_test_only_before_model_load(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="TEST_ONLY"):
+        validate_bundle_metadata({"artifact_purpose": "TEST_ONLY"}, tmp_path)
+
+
+def test_production_loader_requires_validation_reference(tmp_path: Path) -> None:
+    metadata = {
+        "artifact_purpose": "PRODUCTION",
+        "class_map": INTENT_CLASSES,
+        "feature_spec": "mediapipe-holistic-261-v1",
+        "input_shape": [30, 261],
+        "confidence_threshold": 0.8,
+        "model_version": "r0-v1",
+        "model_sha256": "a" * 64,
+        "training_data_fingerprint": "b" * 64,
+        "created_at": "2026-08-12T00:00:00Z",
+        "evaluation_protocol": "signer-independent",
+        "regional_variant": "Banten",
+        "validation_evidence_reference": "",
+    }
+    with pytest.raises(ValueError, match="validation_evidence_reference"):
+        validate_bundle_metadata(metadata, tmp_path)
+
+
+def test_production_loader_rejects_hash_mismatch_before_keras(tmp_path: Path) -> None:
+    model_path = tmp_path / "best_model.keras"
+    model_path.write_bytes(b"not-a-real-model")
+    for filename in (
+        "evaluation.json", "confusion_matrix.png", "dataset_manifest.csv",
+        "split_manifest.csv", "scaler.joblib",
+    ):
+        (tmp_path / filename).write_bytes(b"fixture")
+    metadata = {
+        "artifact_purpose": "PRODUCTION",
+        "class_map": INTENT_CLASSES,
+        "feature_spec": "mediapipe-holistic-261-v1",
+        "input_shape": [30, 261],
+        "confidence_threshold": 0.8,
+        "model_version": "r0-v1",
+        "model_sha256": "a" * 64,
+        "training_data_fingerprint": "b" * 64,
+        "created_at": "2026-08-12T00:00:00Z",
+        "evaluation_protocol": "signer-independent",
+        "regional_variant": "Banten",
+        "validation_evidence_reference": "sha256:" + "c" * 64,
+        "evaluation": "evaluation.json",
+        "confusion_matrix": "confusion_matrix.png",
+        "dataset_manifest": "dataset_manifest.csv",
+        "split_manifest": "split_manifest.csv",
+        "scaler": "scaler.joblib",
+    }
+    (tmp_path / "model_metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    adapter = SignLanguageInference(str(model_path))
+    assert adapter.is_ready() is False
+    assert "SHA256 does not match" in str(adapter.load_error)
 
 
 def test_ood_threshold_prioritizes_false_accept_reduction() -> None:

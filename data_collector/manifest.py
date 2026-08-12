@@ -24,10 +24,17 @@ MANIFEST_FIELDS = [
     "sign_definition_id",
     "validation_status",
     "consent_reference",
+    "region",
     "collected_at",
 ]
 
-ALLOWED_VALIDATION = {"VALIDATED", "UNVALIDATED_R0_SIGN_RESPONSE_VOCABULARY"}
+VALIDATION_STATUSES = {
+    "VALIDATED",
+    "VALIDATED_WITH_REGIONAL_NOTE",
+    "NOT_VALIDATED",
+    "NEEDS_REVISION",
+}
+TRAINING_READY_VALIDATION = {"VALIDATED", "VALIDATED_WITH_REGIONAL_NOTE"}
 FORBIDDEN_PROVENANCE_TERMS = {"synthetic", "kinematic", "generated_motion", "pseudo_sign"}
 
 
@@ -46,6 +53,7 @@ class SampleRecord:
     sign_definition_id: str
     validation_status: str
     consent_reference: str
+    region: str
     collected_at: str
 
     def to_row(self) -> dict[str, str]:
@@ -55,24 +63,33 @@ class SampleRecord:
         return row
 
 
-def load_sign_definitions(path: Path) -> dict[str, dict]:
+def load_sign_definitions(path: Path, *, require_training_ready: bool = False) -> dict[str, dict]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     definitions = payload.get("definitions")
     if not isinstance(definitions, list):
         raise ValueError("sign-definition manifest must contain a definitions list")
     result: dict[str, dict] = {}
     required = {
-        "id", "class", "reference", "validator", "regional_note",
-        "validation_status", "consent_reference", "date",
+        "id", "class", "meaning", "reference", "validator", "validator_role",
+        "validator_affiliation", "region", "regional_note", "validation_status",
+        "permission_statement", "date", "exact_sign_form", "handedness", "handshape",
+        "movement", "orientation", "location", "non_manual_component",
+        "healthcare_context_appropriate", "class_distinctness",
     }
     for item in definitions:
         if not isinstance(item, dict) or required - set(item):
             raise ValueError(f"sign definition missing fields: {sorted(required - set(item or {}))}")
         if item["class"] not in INTENT_CLASSES:
             raise ValueError(f"unsupported R0 class: {item['class']}")
-        if item["validation_status"] not in ALLOWED_VALIDATION:
+        if item["validation_status"] not in VALIDATION_STATUSES:
             raise ValueError(f"invalid validation status: {item['validation_status']}")
-        evidence_fields = ("reference", "validator", "regional_note", "consent_reference", "date")
+        if require_training_ready and item["validation_status"] not in TRAINING_READY_VALIDATION:
+            raise ValueError(f"sign definition is not training-ready: {item['id']}")
+        if require_training_ready and item["healthcare_context_appropriate"] is not True:
+            raise ValueError(f"sign definition is not approved for service context: {item['id']}")
+        if require_training_ready and item["class_distinctness"] is not True:
+            raise ValueError(f"sign definition is not confirmed distinct: {item['id']}")
+        evidence_fields = required - {"class", "validation_status"}
         for field in evidence_fields:
             value = str(item[field]).strip()
             if not value or value.upper() == "EVIDENCE_REQUIRED":
@@ -83,17 +100,17 @@ def load_sign_definitions(path: Path) -> dict[str, dict]:
     return result
 
 
-def read_manifest(path: Path) -> list[dict[str, str]]:
+def read_manifest(path: Path, *, test_only: bool = False) -> list[dict[str, str]]:
     with path.open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         if reader.fieldnames != MANIFEST_FIELDS:
             raise ValueError(f"manifest fields must exactly equal {MANIFEST_FIELDS}")
         rows = list(reader)
-    validate_rows(rows)
+    validate_rows(rows, test_only=test_only)
     return rows
 
 
-def validate_rows(rows: list[dict[str, str]]) -> None:
+def validate_rows(rows: list[dict[str, str]], *, test_only: bool = False) -> None:
     if not rows:
         raise ValueError("manifest contains no samples")
     seen: set[str] = set()
@@ -106,10 +123,18 @@ def validate_rows(rows: list[dict[str, str]]) -> None:
         provenance = row["provenance"].lower()
         if any(term in provenance for term in FORBIDDEN_PROVENANCE_TERMS):
             raise ValueError(f"forbidden synthetic provenance: {row['sample_id']}")
+        if test_only:
+            if provenance != "test_only_non_linguistic_fixture":
+                raise ValueError(f"invalid TEST_ONLY provenance: {row['sample_id']}")
+            if row["validation_status"] != "TEST_ONLY":
+                raise ValueError(f"invalid TEST_ONLY status: {row['sample_id']}")
+            continue
         if not row["signer_id"].strip() or not row["consent_reference"].strip():
             raise ValueError(f"missing signer or consent trace: {row['sample_id']}")
-        if row["validation_status"] not in ALLOWED_VALIDATION:
-            raise ValueError(f"invalid validation status: {row['sample_id']}")
+        if not row["region"].strip() or not row["sign_definition_id"].strip():
+            raise ValueError(f"missing region or sign definition: {row['sample_id']}")
+        if row["validation_status"] not in TRAINING_READY_VALIDATION:
+            raise ValueError(f"sample is not validated for training: {row['sample_id']}")
         augmented = row["is_augmented"].lower() == "true"
         if augmented and (
             not row["augmentation_parent"]

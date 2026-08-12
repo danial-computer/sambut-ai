@@ -37,19 +37,21 @@ The R0 `SIGN_UNKNOWN` behavior is threshold rejection, not a fabricated supervis
 ## Only supported training path
 
 No dataset is bundled and no public dataset inspected for P7B.1 contained all
-three exact R0 semantics. Do not rename unrelated signs to fill the gap. Until
-qualified sign validation is recorded, collected samples must use the status
-`UNVALIDATED_R0_SIGN_RESPONSE_VOCABULARY`, never “validated BISINDO”.
+three exact R0 semantics. Do not rename unrelated signs to fill the gap. Target
+recording and training are blocked until all three definitions are `VALIDATED`
+or `VALIDATED_WITH_REGIONAL_NOTE` by a qualified Deaf/BISINDO validator for one
+explicit target region.
 
 1. Copy `examples/sign_definitions.example.json` outside the repository and
-   fill every reference/validator/consent field without inventing a sign.
+   fill every reference, validator, region, form, and permission field without
+   inventing a sign.
 2. Collect consented human recordings, one explicit class and signer at a time:
 
 ```powershell
 python -m data_collector.collector --class SIGN_YES --signer-id signer01 `
   --consent-confirmed --consent-reference consent-001 `
   --sign-definitions C:\path\sign_definitions.json `
-  --sign-definition-id r0-yes-v1 --output-dir C:\path\dataset `
+  --sign-definition-id r0-yes-v1 --region Banten --output-dir C:\path\dataset `
   --samples 10 --duration 2.5 --retain-raw
 ```
 
@@ -64,7 +66,8 @@ python -m training.run_pipeline --dataset-root C:\path\dataset `
   --manifest C:\path\dataset\dataset_manifest.csv `
   --sign-definitions C:\path\sign_definitions.json `
   --ood-manifest C:\path\dataset\ood_manifest.csv `
-  --output-dir C:\path\bundle --model-version r0-YYYYMMDD.1
+  --output-dir C:\path\bundle --model-version r0-YYYYMMDD.1 `
+  --target-region Banten
 ```
 
 The command refuses synthetic/kinematic provenance, invalid 30×261 samples,
@@ -77,6 +80,25 @@ because semantic preservation has not been established for the R0 vocabulary.
 
 Everything under `legacy/unsafe_experiments/` is audit-only and forbidden for
 production training or evidence.
+
+Before validation, the collector can be checked without labels or saved files:
+
+```powershell
+python -m data_collector.collector_qa --auto-accept-and-discard --no-preview
+```
+
+The software-only bundle plumbing check is also non-linguistic and cannot load
+in production:
+
+```powershell
+python -m training.dry_run --output-dir C:\path\test-only-bundle
+```
+
+Production metadata must declare `artifact_purpose=PRODUCTION`, regional
+variant, validation-evidence reference, exact input/class/feature contracts,
+data fingerprint, model hash, evaluation protocol, and every required bundle
+file. The loader rejects `TEST_ONLY`, missing evidence, incompatible schema,
+missing files, and hash mismatches before serving predictions.
 
 ## Scope and persistence
 

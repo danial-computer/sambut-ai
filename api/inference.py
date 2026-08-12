@@ -17,6 +17,37 @@ logger = logging.getLogger(__name__)
 
 R0_CLASS_MAP = ["SIGN_YES", "SIGN_NO", "SIGN_HELP"]
 FEATURE_SPEC_VERSION = "mediapipe-holistic-261-v1"
+REQUIRED_BUNDLE_FILES = (
+    "evaluation", "confusion_matrix", "dataset_manifest", "split_manifest", "scaler"
+)
+
+
+def validate_bundle_metadata(metadata: dict, bundle_dir: Path) -> None:
+    if metadata.get("artifact_purpose") != "PRODUCTION":
+        raise ValueError("artifact_purpose must be PRODUCTION; TEST_ONLY is forbidden")
+    if metadata.get("class_map") != R0_CLASS_MAP:
+        raise ValueError("class_map must exactly match the R0 production order")
+    if metadata.get("feature_spec") != FEATURE_SPEC_VERSION:
+        raise ValueError("feature_spec is incompatible")
+    if metadata.get("input_shape") != [SEQUENCE_LENGTH, TOTAL_FEATURE_DIM]:
+        raise ValueError("input_shape must be [30, 261]")
+    for field in (
+        "model_version", "model_sha256", "training_data_fingerprint", "created_at",
+        "evaluation_protocol", "regional_variant", "validation_evidence_reference",
+    ):
+        if not str(metadata.get(field, "")).strip():
+            raise ValueError(f"required metadata is missing: {field}")
+    for field in ("model_sha256", "training_data_fingerprint"):
+        value = str(metadata[field]).lower()
+        if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
+            raise ValueError(f"{field} must be a SHA-256 hex digest")
+    threshold = float(metadata["confidence_threshold"])
+    if not 0.0 < threshold < 1.0:
+        raise ValueError("confidence_threshold must be between 0 and 1")
+    for field in REQUIRED_BUNDLE_FILES:
+        filename = str(metadata.get(field, "")).strip()
+        if not filename or not (bundle_dir / filename).is_file():
+            raise ValueError(f"required bundle file is missing: {field}")
 
 
 class ModelUnavailableError(RuntimeError):
@@ -54,13 +85,13 @@ class SignLanguageInference:
             model_path = configured_path.resolve(strict=True)
             metadata_path = model_path.with_name("model_metadata.json")
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-            if metadata.get("class_map") != R0_CLASS_MAP:
-                raise ValueError("class_map must exactly match the R0 production order")
-            if metadata.get("feature_spec") != FEATURE_SPEC_VERSION:
-                raise ValueError("feature_spec is incompatible")
+            validate_bundle_metadata(metadata, model_path.parent)
             threshold = float(metadata["confidence_threshold"])
-            if not 0.0 < threshold < 1.0:
-                raise ValueError("confidence_threshold must be between 0 and 1")
+
+            digest = hashlib.sha256(model_path.read_bytes()).hexdigest()
+            expected_digest = str(metadata["model_sha256"]).lower()
+            if digest != expected_digest:
+                raise ValueError("model SHA256 does not match metadata")
 
             import keras
 
@@ -68,13 +99,12 @@ class SignLanguageInference:
             output_dim = int(model.output_shape[-1])
             if output_dim != len(R0_CLASS_MAP):
                 raise ValueError(f"model output has {output_dim} classes, expected 3")
+            if list(model.input_shape[1:]) != [SEQUENCE_LENGTH, TOTAL_FEATURE_DIM]:
+                raise ValueError("model input shape is incompatible")
             scaler_path = model_path.with_name(str(metadata.get("scaler", "scaler.joblib")))
             scaler = joblib.load(scaler_path) if metadata.get("scaler") else None
-
-            digest = hashlib.sha256(model_path.read_bytes()).hexdigest()
-            expected_digest = str(metadata.get("model_sha256", "")).lower()
-            if not expected_digest or digest != expected_digest:
-                raise ValueError("model SHA256 is missing or does not match metadata")
+            if getattr(scaler, "n_features_in_", None) != TOTAL_FEATURE_DIM:
+                raise ValueError("scaler feature count is incompatible")
 
             self.model = model
             self.scaler = scaler
