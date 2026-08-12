@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import json
 from pathlib import Path
 
@@ -9,7 +8,7 @@ import pytest
 
 from config import INTENT_CLASSES
 from data_collector.augment import assert_parent_split, augment_after_split
-from data_collector.manifest import MANIFEST_FIELDS, load_sign_definitions, validate_rows
+from data_collector.manifest import load_sign_definitions, validate_rows
 from training.dataset import assign_splits, assert_no_leakage, load_arrays
 from training.run_pipeline import _select_threshold
 

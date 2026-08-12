@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from config import INTENT_CLASSES
-from data_collector.manifest import MANIFEST_FIELDS, read_manifest, validate_rows
+from data_collector.manifest import MANIFEST_FIELDS, validate_rows
 
 
 def _class_coverage(rows: list[dict[str, str]], key: str) -> dict[str, set[str]]:
