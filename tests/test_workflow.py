@@ -95,3 +95,47 @@ def test_expired_session_is_not_reused():
     with pytest.raises(SessionServiceError) as error:
         service.authenticate(session.session_id, session.staff_token)
     assert error.value.code == "SESSION_EXPIRED"
+
+
+def test_fixture_referral_sign_path_uses_production_transition_engine():
+    service = SessionService()
+    session = service.create()
+    service.apply_event(
+        session.session_id,
+        session.staff_token,
+        "QUESTION_SENT_TREATMENT",
+        "fixture-question",
+        0,
+        {},
+    )
+    first_prediction = service.save_prediction(session, SignIntent.SIGN_NO, 0.91, 12)
+    first_snapshot, accepted, _ = service.confirm_prediction(
+        session.session_id,
+        session.user_token,
+        first_prediction,
+        "fixture-no",
+        1,
+    )
+    assert accepted is SignIntent.SIGN_NO
+    assert first_snapshot.workflow_state is WorkflowState.PURPOSE_REFERRAL_CHECK
+
+    second_prediction = service.save_prediction(session, SignIntent.SIGN_YES, 0.94, 11)
+    second_snapshot, accepted, _ = service.confirm_prediction(
+        session.session_id,
+        session.user_token,
+        second_prediction,
+        "fixture-yes",
+        2,
+    )
+    assert accepted is SignIntent.SIGN_YES
+    assert second_snapshot.workflow_state is WorkflowState.IDENTITY_DOCUMENT
+    assert second_snapshot.resolved_purpose.value == "REFERRAL"
+
+
+def test_unknown_fixture_holds_exact_state_and_version_only_records_recovery():
+    service = SessionService()
+    session = service.create()
+    service.apply_event(session.session_id, session.staff_token, "QUESTION_SENT_TREATMENT", "question-unknown", 0, {})
+    snapshot = service.record_unknown(session)
+    assert snapshot.workflow_state is WorkflowState.PURPOSE_TREATMENT_CHECK
+    assert snapshot.recovery_status is RecoveryStatus.UNKNOWN

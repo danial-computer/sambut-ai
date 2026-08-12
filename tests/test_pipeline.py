@@ -99,6 +99,7 @@ class TestLandmarkExtractor:
         from pipeline.landmark_extractor import LandmarkExtractor
 
         extractor = LandmarkExtractor()
+        assert extractor.has_solutions is True
         # Create a dummy black frame (480x640 RGB)
         dummy_frame = np.zeros((480, 640, 3), dtype=np.uint8)
 
