@@ -139,3 +139,31 @@ def test_unknown_fixture_holds_exact_state_and_version_only_records_recovery():
     snapshot = service.record_unknown(session)
     assert snapshot.workflow_state is WorkflowState.PURPOSE_TREATMENT_CHECK
     assert snapshot.recovery_status is RecoveryStatus.UNKNOWN
+
+
+def test_next_patient_is_staff_only_and_clears_encounter_state():
+    service = SessionService()
+    session = service.create()
+    session.workflow_state = WorkflowState.COMPLETE
+    session.resolved_purpose = "REFERRAL"
+    session.recovery_status = RecoveryStatus.TEXT_FALLBACK
+    session.exact_text = "data pasien A"
+    session.next_step = "instruksi A"
+    session.next_step_acknowledged = True
+    session.last_response = {"kind": "TEXT"}
+    old_encounter = session.encounter_id
+    with pytest.raises(SessionServiceError) as error:
+        service.apply_event(session.session_id, session.user_token, "NEXT_PATIENT_STARTED", "next-user", 0, {})
+    assert error.value.code == "INVALID_ROLE"
+    snapshot, duplicate = service.apply_event(
+        session.session_id, session.staff_token, "NEXT_PATIENT_STARTED", "next-staff", 0, {}
+    )
+    assert duplicate is False
+    assert snapshot.workflow_state is WorkflowState.SESSION_START
+    assert snapshot.encounter_number == 2
+    assert snapshot.encounter_id != old_encounter
+    assert snapshot.resolved_purpose is None
+    assert snapshot.exact_text is None
+    assert snapshot.next_step is None
+    assert snapshot.next_step_acknowledged is False
+    assert snapshot.last_response is None

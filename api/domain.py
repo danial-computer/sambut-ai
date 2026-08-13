@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+import secrets
 from typing import Any
 
 
@@ -86,6 +87,8 @@ class Session:
     last_events: list[dict[str, Any]] = field(default_factory=list)
     idempotency: dict[str, dict[str, Any]] = field(default_factory=dict)
     pending_predictions: dict[str, PendingPrediction] = field(default_factory=dict)
+    encounter_number: int = 1
+    encounter_id: str = field(default_factory=lambda: secrets.token_urlsafe(12))
 
     @property
     def active_question(self) -> str | None:

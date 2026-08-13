@@ -208,3 +208,22 @@ def test_full_manual_recovery_to_complete(session, client):
     completed = event(client, session, session["staff_token"], "SESSION_COMPLETED", version).json()["snapshot"]
     assert completed["workflow_state"] == "COMPLETE"
     assert completed["resolved_purpose"] == "REFERRAL"
+
+
+def test_two_consecutive_encounters_keep_pairing_and_prevent_leakage(session, client):
+    version = event(client, session, session["staff_token"], "QUESTION_SENT_TREATMENT", 0).json()["snapshot"]["version"]
+    version = event(client, session, session["user_token"], "USER_TEXT_SUBMITTED", version, {"text": "rujukan pasien A"}).json()["snapshot"]["version"]
+    version = event(client, session, session["staff_token"], "STAFF_MANUAL_RESPONSE_ACCEPTED", version, {"purpose": "REFERRAL"}).json()["snapshot"]["version"]
+    version = event(client, session, session["staff_token"], "IDENTITY_DOCUMENT_RECEIVED", version).json()["snapshot"]["version"]
+    version = event(client, session, session["staff_token"], "INSURANCE_NOT_USED", version).json()["snapshot"]["version"]
+    version = event(client, session, session["staff_token"], "NEXT_STEP_SENT", version, {"instruction": "instruksi pasien A"}).json()["snapshot"]["version"]
+    version = event(client, session, session["user_token"], "NEXT_STEP_ACKNOWLEDGED", version).json()["snapshot"]["version"]
+    completed = event(client, session, session["staff_token"], "SESSION_COMPLETED", version).json()["snapshot"]
+    reset = event(client, session, session["staff_token"], "NEXT_PATIENT_STARTED", completed["version"]).json()["snapshot"]
+    assert reset["workflow_state"] == "SESSION_START"
+    assert reset["encounter_number"] == 2
+    assert reset["resolved_purpose"] is None
+    assert reset["exact_text"] is None
+    assert reset["next_step"] is None
+    assert reset["last_response"] is None
+    assert client.get(f"/api/v1/sessions/{session['session_id']}", headers=auth(session["user_token"])).json()["encounter_id"] == reset["encounter_id"]

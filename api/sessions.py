@@ -33,6 +33,8 @@ class SessionService:
     def snapshot(session: Session) -> SessionSnapshot:
         return SessionSnapshot(
             session_id=session.session_id,
+            encounter_id=session.encounter_id,
+            encounter_number=session.encounter_number,
             version=session.version,
             workflow_state=session.workflow_state,
             resolved_purpose=session.resolved_purpose,
@@ -137,6 +139,28 @@ class SessionService:
                 instruction = str(payload.get("instruction", ""))
                 if len(instruction) > MAX_TEXT_LENGTH:
                     raise SessionServiceError("INVALID_MODEL_INPUT", "Instruction is too long", 422)
+            if event_type == "NEXT_PATIENT_STARTED":
+                if role is not Role.STAFF:
+                    raise SessionServiceError("INVALID_ROLE", "Only staff can start the next patient", 403)
+                if session.workflow_state is not WorkflowState.COMPLETE:
+                    raise SessionServiceError("INVALID_TRANSITION", "Next patient requires COMPLETE", 409, self.snapshot(session))
+                session.encounter_number += 1
+                session.encounter_id = secrets.token_urlsafe(12)
+                session.workflow_state = WorkflowState.SESSION_START
+                session.resolved_purpose = None
+                session.recovery_status = RecoveryStatus.NONE
+                session.exact_text = None
+                session.next_step = None
+                session.next_step_acknowledged = False
+                session.last_response = None
+                session.pending_predictions.clear()
+                session.last_events.clear()
+                session.idempotency.clear()
+                session.version += 1
+                session.updated_at = datetime.now(UTC)
+                result = self.snapshot(session)
+                session.idempotency[client_event_id] = result.model_dump(mode="json")
+                return result, False
             try:
                 apply_event(session, role, event_type, payload)
             except WorkflowError as exc:

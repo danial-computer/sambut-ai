@@ -14,6 +14,8 @@ class LandmarkFrame(RootModel[list[float]]):
 
 class SessionSnapshot(BaseModel):
     session_id: str
+    encounter_id: str
+    encounter_number: int
     version: int
     workflow_state: WorkflowState
     resolved_purpose: Purpose | None
