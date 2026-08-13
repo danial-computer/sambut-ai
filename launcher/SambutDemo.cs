@@ -20,25 +20,28 @@ namespace SambutDemo {
     readonly string LogDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SAMBUT Demo", "logs");
     readonly Dictionary<string, Label> status = new Dictionary<string, Label>();
     readonly List<Process> owned = new List<Process>();
-    Button startButton;
+    Button startButton, rehearsalButton;
 
     public MainForm() {
-      Text = "SAMBUT Demo"; Size = new Size(520, 390); StartPosition = FormStartPosition.CenterScreen; Font = new Font("Segoe UI", 10); BackColor = Color.White;
+      Text = "SAMBUT Demo"; Size = new Size(560, 450); StartPosition = FormStartPosition.CenterScreen; Font = new Font("Segoe UI", 10); BackColor = Color.White;
       var title = new Label { Text = "SAMBUT Demo", Font = new Font("Segoe UI Semibold", 20), AutoSize = true, Location = new Point(28, 22) }; Controls.Add(title);
       string[] rows = { "Detector", "Backend", "Frontend", "Model", "Camera permission" };
       for (int i=0;i<rows.Length;i++) { Controls.Add(new Label { Text=rows[i], AutoSize=true, Location=new Point(32,82+i*35) }); var value=new Label { Text="Belum diperiksa", AutoSize=true, ForeColor=Color.DimGray, Location=new Point(220,82+i*35) }; status[rows[i]]=value; Controls.Add(value); }
-      startButton = MakeButton("Start SAMBUT", 30, 275, StartClicked); Controls.Add(startButton);
-      Controls.Add(MakeButton("Camera Setup", 185, 275, CameraSetup));
-      Controls.Add(MakeButton("Stop SAMBUT", 340, 275, delegate { StopOwned(); }));
+      startButton = MakeButton("Start SAMBUT", 30, 275, 150, StartClicked); Controls.Add(startButton);
+      rehearsalButton = MakeButton("Latihan & Uji Isyarat", 195, 275, 315, RehearsalClicked); Controls.Add(rehearsalButton);
+      Controls.Add(MakeButton("Camera Setup", 30, 330, 150, CameraSetup));
+      Controls.Add(MakeButton("Stop SAMBUT", 195, 330, 150, delegate { StopOwned(); }));
       FormClosing += OnClosing;
       RefreshCameraPresence();
     }
 
-    Button MakeButton(string text, int x, int y, EventHandler handler) { var b=new Button { Text=text, Location=new Point(x,y), Size=new Size(135,42), FlatStyle=FlatStyle.System }; b.Click+=handler; return b; }
+    Button MakeButton(string text, int x, int y, int width, EventHandler handler) { var b=new Button { Text=text, Location=new Point(x,y), Size=new Size(width,42), FlatStyle=FlatStyle.System }; b.Click+=handler; return b; }
     void Set(string row, string value, bool ok) { if (InvokeRequired) { BeginInvoke(new Action<string,string,bool>(Set), row,value,ok); return; } status[row].Text=value; status[row].ForeColor=ok?Color.SeaGreen:Color.Firebrick; }
-    void StartClicked(object sender, EventArgs e) { startButton.Enabled=false; Task.Run(async delegate { try { await StartStack(); } catch(Exception ex) { MessageBox.Show(ex.Message,"SAMBUT gagal",MessageBoxButtons.OK,MessageBoxIcon.Error); StopOwned(); } finally { BeginInvoke(new Action(delegate { startButton.Enabled=true; })); } }); }
+    void StartClicked(object sender, EventArgs e) { RunStackAction(false); }
+    void RehearsalClicked(object sender, EventArgs e) { RunStackAction(true); }
+    void RunStackAction(bool rehearsal) { startButton.Enabled=false; rehearsalButton.Enabled=false; Task.Run(async delegate { try { await StartStack(rehearsal); } catch(Exception ex) { MessageBox.Show(ex.Message,"SAMBUT gagal",MessageBoxButtons.OK,MessageBoxIcon.Error); StopOwned(); } finally { BeginInvoke(new Action(delegate { startButton.Enabled=true; rehearsalButton.Enabled=true; })); } }); }
 
-    async Task StartStack() {
+    async Task StartStack(bool rehearsal) {
       Directory.CreateDirectory(LogDir);
       RequireBranch(Ai); RequireBranch(Fe);
       if (!File.Exists(Path.Combine(Ai,@"artifacts\sign-new-v9-yolo11n.pt"))) throw new Exception("Model detector tidak ditemukan.");
@@ -47,15 +50,22 @@ namespace SambutDemo {
       string npm=FindNpm();
       if (!Directory.Exists(Path.Combine(Fe,"node_modules"))) RunBlocking(npm,"ci",Fe,"npm-ci");
       if (!Directory.Exists(Path.Combine(Fe,".next"))) RunBlocking(npm,"run build",Fe,"frontend-build");
-      if (IsHealthy("http://127.0.0.1:7870/health")) throw new Exception("Port 7870 sudah dipakai. Hentikan stack lama dahulu.");
-      var detectorEnv=new Dictionary<string,string>{{"SAMBUT_DEV_DIAGNOSTICS","1"}};
-      var detector=StartOwned(DetectorPython,"-m uvicorn detector_service.main:app --host 127.0.0.1 --port 7870",Ai,"detector",detectorEnv); Set("Detector","Memulai...",false);
-      await WaitJson("http://127.0.0.1:7870/health","\"ready\":true",90); Set("Detector","Siap",true); Set("Model","sign-new-v9-yolo11n-local",true);
-      var backendEnv=new Dictionary<string,string>{{"SAMBUT_DETECTOR_URL","http://127.0.0.1:7870"},{"SAMBUT_LOCAL_DEMO","1"}};
-      StartOwned(BackendPython,"-m uvicorn api.main:app --host 127.0.0.1 --port 7860",Ai,"backend",backendEnv); Set("Backend","Memulai...",false);
-      await WaitJson("http://127.0.0.1:7860/ready","\"ready\":true",60); Set("Backend","Siap",true);
-      StartOwned(npm,"run start -- -p 3000",Fe,"frontend",new Dictionary<string,string>{{"NEXT_PUBLIC_SAMBUT_API_URL","http://127.0.0.1:7860"}}); Set("Frontend","Memulai...",false);
-      await WaitText("http://127.0.0.1:3000/staff",60); Set("Frontend","Siap",true);
+      bool detectorUp=IsHealthy("http://127.0.0.1:7870/health"), backendUp=IsHealthy("http://127.0.0.1:7860/ready"), frontendUp=IsHealthy("http://127.0.0.1:3000/staff");
+      if (detectorUp || backendUp || frontendUp) {
+        if (!(detectorUp && backendUp && frontendUp)) throw new Exception("Stack parsial terdeteksi. Gunakan Stop SAMBUT atau tutup proses pada port 7870/7860/3000.");
+        Set("Detector","Siap (sudah berjalan)",true); Set("Backend","Siap (sudah berjalan)",true); Set("Frontend","Siap (sudah berjalan)",true); Set("Model","sign-new-v9-yolo11n-local",true);
+      } else {
+        string rehearsalDir=Path.Combine(Root,@"submission-control\P86\rehearsal-runs");
+        var detectorEnv=new Dictionary<string,string>{{"SAMBUT_DEV_DIAGNOSTICS","1"},{"SAMBUT_REHEARSAL_DIR",rehearsalDir}};
+        StartOwned(DetectorPython,"-m uvicorn detector_service.main:app --host 127.0.0.1 --port 7870",Ai,"detector",detectorEnv); Set("Detector","Memulai...",false);
+        await WaitJson("http://127.0.0.1:7870/health","\"ready\":true",90); Set("Detector","Siap",true); Set("Model","sign-new-v9-yolo11n-local",true);
+        var backendEnv=new Dictionary<string,string>{{"SAMBUT_DETECTOR_URL","http://127.0.0.1:7870"},{"SAMBUT_LOCAL_DEMO","1"}};
+        StartOwned(BackendPython,"-m uvicorn api.main:app --host 127.0.0.1 --port 7860",Ai,"backend",backendEnv); Set("Backend","Memulai...",false);
+        await WaitJson("http://127.0.0.1:7860/ready","\"ready\":true",60); Set("Backend","Siap",true);
+        StartOwned(npm,"run start -- -p 3000",Fe,"frontend",new Dictionary<string,string>{{"NEXT_PUBLIC_SAMBUT_API_URL","http://127.0.0.1:7860"},{"NEXT_PUBLIC_DETECTOR_URL","http://127.0.0.1:7870"}}); Set("Frontend","Memulai...",false);
+        await WaitText("http://127.0.0.1:3000/staff",60); Set("Frontend","Siap",true);
+      }
+      if (rehearsal) { OpenChrome("http://127.0.0.1:3000/dev/sign-rehearsal?guided=1"); RefreshCameraPresence(); return; }
       var created=Post("http://127.0.0.1:7860/api/v1/sessions","{}");
       var json=new JavaScriptSerializer(); var session=json.Deserialize<Dictionary<string,object>>(created);
       string sid=(string)session["session_id"], staff=(string)session["staff_token"], code=(string)session["join_code"];
@@ -63,14 +73,12 @@ namespace SambutDemo {
       string nonce=(string)json.Deserialize<Dictionary<string,object>>(boot)["nonce"];
       string staffUrl="http://127.0.0.1:3000/staff?bootstrap="+Uri.EscapeDataString(nonce);
       string userUrl="http://127.0.0.1:3000/user?session="+Uri.EscapeDataString(sid)+"&code="+Uri.EscapeDataString(code);
-      string chrome=FindChrome();
-      string chromeProfile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SAMBUT Demo","chrome-profile");
-      Directory.CreateDirectory(chromeProfile);
-      Process.Start(chrome,"--user-data-dir=\""+chromeProfile+"\" --no-first-run --disable-session-crashed-bubble --new-window \""+staffUrl+"\" \""+userUrl+"\"");
+      OpenChrome(staffUrl,userUrl);
       RefreshCameraPresence();
     }
 
-    void RequireBranch(string repo) { var p=RunCapture("git","branch --show-current",repo); if (p.Trim()!="alven/p85-live-sign-lock") throw new Exception("Branch salah: "+repo+" = "+p.Trim()); }
+    void RequireBranch(string repo) { var p=RunCapture("git","branch --show-current",repo); if (p.Trim()!="alven/p86-physical-closure") throw new Exception("Branch salah: "+repo+" = "+p.Trim()); }
+    void OpenChrome(params string[] urls) { string chrome=FindChrome(); string chromeProfile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SAMBUT Demo","chrome-profile"); Directory.CreateDirectory(chromeProfile); var quoted=new StringBuilder(); foreach(var url in urls) quoted.Append(" \"").Append(url).Append("\""); Process.Start(chrome,"--user-data-dir=\""+chromeProfile+"\" --no-first-run --disable-session-crashed-bubble --new-window"+quoted.ToString()); }
     Process StartOwned(string file,string args,string cwd,string name,Dictionary<string,string> env) { string stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss"); var psi=new ProcessStartInfo(file,args){WorkingDirectory=cwd,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true}; if(env!=null) foreach(var kv in env) psi.EnvironmentVariables[kv.Key]=kv.Value; var p=new Process{StartInfo=psi}; var log=Path.Combine(LogDir,stamp+"-"+name+".log"); p.OutputDataReceived+=(s,e)=>{if(e.Data!=null) File.AppendAllText(log,e.Data+Environment.NewLine);}; p.ErrorDataReceived+=(s,e)=>{if(e.Data!=null) File.AppendAllText(log,e.Data+Environment.NewLine);}; p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); lock(owned) owned.Add(p); return p; }
     void RunBlocking(string file,string args,string cwd,string name) { var p=StartOwned(file,args,cwd,name,null); p.WaitForExit(); if(p.ExitCode!=0) throw new Exception(name+" gagal. Lihat log."); lock(owned) owned.Remove(p); }
     string RunCapture(string file,string args,string cwd) { var psi=new ProcessStartInfo(file,args){WorkingDirectory=cwd,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true}; using(var p=Process.Start(psi)){string x=p.StandardOutput.ReadToEnd();p.WaitForExit();return x;} }

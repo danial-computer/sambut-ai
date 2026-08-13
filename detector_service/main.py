@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import csv
 import hashlib
+import json
 import os
+import re
+import threading
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 
@@ -22,8 +27,21 @@ MIN_TARGET_FRAMES = int(os.getenv("SAMBUT_DETECTOR_MIN_FRAMES", "3"))
 DOMINANT_SHARE = float(os.getenv("SAMBUT_DETECTOR_DOMINANT_SHARE", "0.70"))
 DIAGNOSTIC_FLOOR = float(os.getenv("SAMBUT_DETECTOR_DIAGNOSTIC_FLOOR", "0.05"))
 DEV_DIAGNOSTICS = os.getenv("SAMBUT_DEV_DIAGNOSTICS", "0") == "1"
+REHEARSAL_DIR = Path(os.getenv(
+    "SAMBUT_REHEARSAL_DIR",
+    Path(os.getenv("LOCALAPPDATA", Path.cwd())) / "SAMBUT Demo" / "rehearsal-runs",
+))
 MODEL_ID = "sign-new-v9-yolo11n-local"
 TARGETS = {"iya": "SIGN_YES", "tidak": "SIGN_NO", "tolong": "SIGN_HELP"}
+REHEARSAL_CLASSES = {"Iya", "Tidak", "Tolong", "Neutral"}
+RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
+REHEARSAL_COLUMNS = [
+    "attempt_id", "intended_class", "timestamp", "camera_label",
+    "capture_resolution", "crop_size", "prediction", "failure_category",
+    "target_vote_count", "dominant_share", "final_confidence", "latency_ms",
+    "attempt_kind", "run_id",
+]
+_rehearsal_lock = threading.Lock()
 
 
 class FrameRequest(BaseModel):
@@ -33,6 +51,17 @@ class FrameRequest(BaseModel):
 class DiagnosticFrameRequest(FrameRequest):
     jpeg_quality: float | None = Field(default=None, ge=0.0, le=1.0)
     detector_imgsz: int = Field(default=320, ge=256, le=1280)
+
+
+class RehearsalAttemptRequest(DiagnosticFrameRequest):
+    run_id: str = Field(min_length=8, max_length=80)
+    attempt_id: int = Field(ge=1)
+    intended_class: str
+    camera_label: str = Field(max_length=200)
+    capture_width: int = Field(ge=1, le=7680)
+    capture_height: int = Field(ge=1, le=4320)
+    crop_size: int = Field(default=640, ge=1, le=2048)
+    attempt_kind: str = Field(default="PRIMARY", pattern="^(PRIMARY|RETRY)$")
 
 
 def aggregate_votes(votes: list[tuple[str, float]]) -> tuple[str, str, float]:
@@ -106,6 +135,10 @@ def predict(body: FrameRequest):
 def diagnose(body: DiagnosticFrameRequest):
     if not DEV_DIAGNOSTICS:
         raise HTTPException(status_code=404, detail="Dev diagnostics are disabled")
+    return run_diagnostic(body)
+
+
+def run_diagnostic(body: DiagnosticFrameRequest) -> dict:
     try:
         images = decode_frames(body.frames)
     except ValueError as exc:
@@ -165,3 +198,60 @@ def diagnose(body: DiagnosticFrameRequest):
         "decision": decision,
         "latency_ms": round((perf_counter() - started) * 1000),
     }
+
+
+def _validate_rehearsal_attempt(body: RehearsalAttemptRequest) -> None:
+    if not RUN_ID_PATTERN.fullmatch(body.run_id):
+        raise HTTPException(status_code=422, detail="Invalid rehearsal run_id")
+    if body.intended_class not in REHEARSAL_CLASSES:
+        raise HTTPException(status_code=422, detail="Invalid intended_class")
+
+
+def _record_rehearsal(body: RehearsalAttemptRequest, diagnostic: dict) -> dict:
+    decision = diagnostic["decision"]
+    timestamp = datetime.now(timezone.utc).isoformat()
+    row = {
+        "attempt_id": body.attempt_id,
+        "intended_class": body.intended_class,
+        "timestamp": timestamp,
+        "camera_label": body.camera_label,
+        "capture_resolution": f"{body.capture_width}x{body.capture_height}",
+        "crop_size": f"{body.crop_size}x{body.crop_size}",
+        "prediction": decision["intent"] if decision["status"] == "MATCHED" else "SIGN_UNKNOWN",
+        "failure_category": decision["failure_category"] or "NONE",
+        "target_vote_count": decision["target_vote_count"],
+        "dominant_share": decision["dominant_share"],
+        "final_confidence": round(float(decision["confidence"]), 6),
+        "latency_ms": diagnostic["latency_ms"],
+        "attempt_kind": body.attempt_kind,
+        "run_id": body.run_id,
+    }
+    detail = {
+        "schema_version": "sambut-p86-rehearsal-v1",
+        "frames_retained": False,
+        "row": row,
+        "diagnostic": diagnostic,
+    }
+    with _rehearsal_lock:
+        REHEARSAL_DIR.mkdir(parents=True, exist_ok=True)
+        csv_path = REHEARSAL_DIR / f"{body.run_id}.csv"
+        jsonl_path = REHEARSAL_DIR / f"{body.run_id}.jsonl"
+        write_header = not csv_path.exists()
+        with csv_path.open("a", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=REHEARSAL_COLUMNS)
+            if write_header:
+                writer.writeheader()
+            writer.writerow(row)
+        with jsonl_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(detail, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return row
+
+
+@app.post("/rehearsal/attempt")
+def rehearsal_attempt(body: RehearsalAttemptRequest):
+    if not DEV_DIAGNOSTICS:
+        raise HTTPException(status_code=404, detail="Dev diagnostics are disabled")
+    _validate_rehearsal_attempt(body)
+    diagnostic = run_diagnostic(body)
+    row = _record_rehearsal(body, diagnostic)
+    return {"persisted": True, "frames_retained": False, "row": row, **diagnostic}
