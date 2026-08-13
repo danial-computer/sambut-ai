@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import asyncio
 
-import numpy as np
 from fastapi import APIRouter, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from api.domain import PredictionStatus, Role, WorkflowState
-from api.frame_pipeline import frames_to_landmarks
 from api.inference import InvalidModelInputError, ModelUnavailableError
 from api.schemas import (
     CreateSessionResponse,
@@ -122,9 +120,11 @@ async def predict_sign(
                 raise InvalidModelInputError("The configured detector requires JPEG frames")
             prediction = inference.predict_frames(body.frames)
         elif body.landmarks is not None:
+            import numpy as np
             landmarks = np.asarray([frame.root for frame in body.landmarks], dtype=np.float32)
             prediction = inference.predict(landmarks)
         else:
+            from api.frame_pipeline import frames_to_landmarks
             landmarks = frames_to_landmarks(body.frames or [])
             prediction = inference.predict(landmarks)
         if prediction.status is PredictionStatus.UNKNOWN:

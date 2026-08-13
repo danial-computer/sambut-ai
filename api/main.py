@@ -13,7 +13,7 @@ from api.routers import session_router, sign_router
 from api.schemas import HealthResponse, ReadyResponse
 from api.sessions import SessionService
 from api.websocket_manager import WebSocketManager
-from config import API_HOST, API_PORT, API_PREFIX, CORS_ORIGINS, MAX_REQUEST_BYTES
+from config import API_HOST, API_PORT, API_PREFIX, CORS_ORIGINS, LOCAL_DEMO, MAX_REQUEST_BYTES
 
 logging.basicConfig(level=logging.INFO)
 
@@ -23,6 +23,7 @@ async def lifespan(app: FastAPI):
     app.state.sign_inference = SignLanguageInference()
     app.state.sessions = SessionService()
     app.state.websockets = WebSocketManager()
+    app.state.local_demo_bootstraps = {}
     yield
 
 
@@ -55,6 +56,40 @@ async def request_size_limit(request: Request, call_next):
 
 app.include_router(session_router.router, prefix=API_PREFIX)
 app.include_router(sign_router.router, prefix=API_PREFIX)
+
+
+def _is_local_client(request: Request) -> bool:
+    return request.client is not None and request.client.host in {"127.0.0.1", "::1", "testclient"}
+
+
+@app.post("/api/v1/local-demo/bootstrap")
+async def create_local_demo_bootstrap(request: Request):
+    """Create a one-use staff bootstrap. Disabled unless explicitly local-demo."""
+    if not LOCAL_DEMO or not _is_local_client(request):
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
+    body = await request.json()
+    session_id = str(body.get("session_id", ""))
+    staff_token = str(body.get("staff_token", ""))
+    session, role = app.state.sessions.authenticate(session_id, staff_token)
+    if role.value != "STAFF":
+        return JSONResponse(status_code=403, content={"detail": "Staff role required"})
+    import secrets
+    nonce = secrets.token_urlsafe(24)
+    app.state.local_demo_bootstraps[nonce] = {
+        "role": "STAFF", "sessionId": session_id, "token": staff_token,
+        "joinCode": session.join_code,
+    }
+    return {"nonce": nonce}
+
+
+@app.get("/api/v1/local-demo/bootstrap/{nonce}")
+async def consume_local_demo_bootstrap(nonce: str, request: Request):
+    if not LOCAL_DEMO or not _is_local_client(request):
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
+    value = app.state.local_demo_bootstraps.pop(nonce, None)
+    if value is None:
+        return JSONResponse(status_code=404, content={"detail": "Bootstrap expired"})
+    return value
 
 
 @app.get("/health", response_model=HealthResponse)

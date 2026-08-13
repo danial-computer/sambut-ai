@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import numpy as np
 from fastapi import APIRouter, Request
 
 from api.domain import PredictionStatus
@@ -20,6 +19,7 @@ async def predict_sign(body: LegacySignPredictionRequest, request: Request):
             confidence=None,
             latency_ms=None,
         )
+    import numpy as np
     prediction = inference.predict(np.asarray([frame.root for frame in body.landmarks], dtype=np.float32))
     return SignPredictionResponse(
         status=prediction.status,

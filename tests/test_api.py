@@ -69,6 +69,24 @@ def test_create_session_uses_opaque_credentials(client):
     assert body["snapshot"]["workflow_state"] == "SESSION_START"
 
 
+def test_local_demo_bootstrap_is_one_use_and_staff_scoped(client, monkeypatch):
+    import api.main as main_module
+    monkeypatch.setattr(main_module, "LOCAL_DEMO", True)
+    created = client.post("/api/v1/sessions").json()
+    response = client.post("/api/v1/local-demo/bootstrap", json={
+        "session_id": created["session_id"], "staff_token": created["staff_token"],
+    })
+    assert response.status_code == 200
+    nonce = response.json()["nonce"]
+    first = client.get(f"/api/v1/local-demo/bootstrap/{nonce}")
+    assert first.status_code == 200
+    assert first.json() == {
+        "role": "STAFF", "sessionId": created["session_id"],
+        "token": created["staff_token"], "joinCode": created["join_code"],
+    }
+    assert client.get(f"/api/v1/local-demo/bootstrap/{nonce}").status_code == 404
+
+
 def test_join_rejects_wrong_code(client):
     created = client.post("/api/v1/sessions").json()
     response = client.post(f"/api/v1/sessions/{created['session_id']}/join", json={"join_code": "WRONG00"})

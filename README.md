@@ -6,7 +6,7 @@ This FastAPI service is the authoritative, single-instance R0 workflow service f
 
 ```powershell
 python -m venv .venv-backend
-.venv-backend\Scripts\python -m pip install -r requirements.txt
+.venv-backend\Scripts\python -m pip install -r requirements-backend-r0.txt
 python -m venv .venv-detector
 .venv-detector\Scripts\python -m pip install -r requirements-detector.txt
 

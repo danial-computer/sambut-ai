@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import time
 from collections import Counter
 from pathlib import Path
@@ -41,6 +42,21 @@ def enumerate_cameras(limit: int = 5):
     return found
 
 
+def windows_camera_names():
+    try:
+        output = subprocess.run(
+            ["pnputil", "/enum-devices", "/class", "Camera"],
+            capture_output=True, text=True, timeout=15, check=False,
+        ).stdout
+        names = []
+        for line in output.splitlines():
+            if "Device Description:" in line:
+                names.append(line.split(":", 1)[1].strip())
+        return names
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
 def detect(model, frame, threshold: float):
     result = model.predict(frame, imgsz=320, conf=threshold, device="cpu", verbose=False)[0]
     candidates = []
@@ -57,14 +73,17 @@ def detect(model, frame, threshold: float):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--camera-index", type=int)
+    parser.add_argument("--prefer", default="C270", help="Friendly-name preference for diagnostics; does not assert name-to-index mapping")
     parser.add_argument("--seconds", type=float, default=10)
     parser.add_argument("--threshold", type=float, default=0.50)
     parser.add_argument("--no-display", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
+    friendly_names = windows_camera_names()
     cameras = enumerate_cameras()
-    report = {"enumerated": cameras, "selected": None, "frames": 0, "detections": {}, "attempts": []}
+    preferred_names = [name for name in friendly_names if args.prefer.casefold() in name.casefold()]
+    report = {"windows_camera_names": friendly_names, "preferred_name_matches": preferred_names, "name_index_mapping_verified": False, "enumerated": cameras, "selected": None, "frames": 0, "detections": {}, "attempts": []}
     if not cameras:
         report["status"] = "OS_HARDWARE_CAMERA_BLOCKER"
         if args.output:

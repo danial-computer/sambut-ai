@@ -7,9 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 
-import joblib
 import httpx
-import numpy as np
 
 from api.domain import PredictionStatus, SignIntent
 from config import DETECTOR_URL, MODEL_PATH, SEQUENCE_LENGTH, TOTAL_FEATURE_DIM
@@ -119,6 +117,7 @@ class SignLanguageInference:
             if digest != expected_digest:
                 raise ValueError("model SHA256 does not match metadata")
 
+            import joblib
             import keras
 
             model = keras.models.load_model(model_path)
@@ -165,7 +164,8 @@ class SignLanguageInference:
         intent = SignIntent(result["intent"])
         return Prediction(status, intent, float(result.get("confidence") or 0.0), round((perf_counter() - started) * 1000))
 
-    def predict(self, landmark_sequence: np.ndarray) -> Prediction:
+    def predict(self, landmark_sequence) -> Prediction:
+        import numpy as np
         if not self.is_ready():
             raise ModelUnavailableError(self.load_error or "MODEL_UNAVAILABLE")
         if landmark_sequence.shape != (SEQUENCE_LENGTH, TOTAL_FEATURE_DIM):

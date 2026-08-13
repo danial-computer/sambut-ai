@@ -108,6 +108,7 @@ MAX_TEXT_LENGTH = int(os.getenv("SAMBUT_MAX_TEXT_LENGTH", "500"))
 MAX_REQUEST_BYTES = int(os.getenv("SAMBUT_MAX_REQUEST_BYTES", "12000000"))
 MODEL_PATH = os.getenv("SAMBUT_MODEL_PATH", "").strip() or None
 DETECTOR_URL = os.getenv("SAMBUT_DETECTOR_URL", "").strip() or None
+LOCAL_DEMO = os.getenv("SAMBUT_LOCAL_DEMO", "0") == "1"
 
 # ──────────────────────────────────────────────
 # Speech-to-Intent (STT) Keyword Maps
