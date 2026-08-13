@@ -315,9 +315,9 @@ def calibration_capture(body: CalibrationCaptureRequest):
         detections = detail["detections"]
         proposal = max(detections, key=lambda item: item["confidence"], default=None)
         frame_rows.append({"file": frame_name, "proposal": proposal})
-    review_proposal = max(
-        (row["proposal"] for row in frame_rows if row["proposal"]),
-        key=lambda item: item["confidence"],
+    review_item = max(
+        ((index, row["proposal"]) for index, row in enumerate(frame_rows) if row["proposal"]),
+        key=lambda item: item[1]["confidence"],
         default=None,
     )
     metadata = {
@@ -335,7 +335,7 @@ def calibration_capture(body: CalibrationCaptureRequest):
         "diagnostic_decision": diagnostic["decision"],
     }
     (burst_path / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-    return {"burst_id": burst_id, "proposal_box": review_proposal["box_xyxy"] if review_proposal else None, "diagnostic": diagnostic["decision"], "raw_frames_retained_locally": True}
+    return {"burst_id": burst_id, "proposal_frame_index": review_item[0] if review_item else None, "proposal_box": review_item[1]["box_xyxy"] if review_item else None, "diagnostic": diagnostic["decision"], "raw_frames_retained_locally": True}
 
 
 @app.post("/calibration/decision")
