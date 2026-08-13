@@ -48,7 +48,8 @@ namespace SambutDemo {
       if (!Directory.Exists(Path.Combine(Fe,"node_modules"))) RunBlocking(npm,"ci",Fe,"npm-ci");
       if (!Directory.Exists(Path.Combine(Fe,".next"))) RunBlocking(npm,"run build",Fe,"frontend-build");
       if (IsHealthy("http://127.0.0.1:7870/health")) throw new Exception("Port 7870 sudah dipakai. Hentikan stack lama dahulu.");
-      var detector=StartOwned(DetectorPython,"-m uvicorn detector_service.main:app --host 127.0.0.1 --port 7870",Ai,"detector",null); Set("Detector","Memulai...",false);
+      var detectorEnv=new Dictionary<string,string>{{"SAMBUT_DEV_DIAGNOSTICS","1"}};
+      var detector=StartOwned(DetectorPython,"-m uvicorn detector_service.main:app --host 127.0.0.1 --port 7870",Ai,"detector",detectorEnv); Set("Detector","Memulai...",false);
       await WaitJson("http://127.0.0.1:7870/health","\"ready\":true",90); Set("Detector","Siap",true); Set("Model","sign-new-v9-yolo11n-local",true);
       var backendEnv=new Dictionary<string,string>{{"SAMBUT_DETECTOR_URL","http://127.0.0.1:7870"},{"SAMBUT_LOCAL_DEMO","1"}};
       StartOwned(BackendPython,"-m uvicorn api.main:app --host 127.0.0.1 --port 7860",Ai,"backend",backendEnv); Set("Backend","Memulai...",false);
@@ -69,7 +70,7 @@ namespace SambutDemo {
       RefreshCameraPresence();
     }
 
-    void RequireBranch(string repo) { var p=RunCapture("git","branch --show-current",repo); if (p.Trim()!="alven/p84-demo-lock") throw new Exception("Branch salah: "+repo+" = "+p.Trim()); }
+    void RequireBranch(string repo) { var p=RunCapture("git","branch --show-current",repo); if (p.Trim()!="alven/p85-live-sign-lock") throw new Exception("Branch salah: "+repo+" = "+p.Trim()); }
     Process StartOwned(string file,string args,string cwd,string name,Dictionary<string,string> env) { string stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss"); var psi=new ProcessStartInfo(file,args){WorkingDirectory=cwd,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true}; if(env!=null) foreach(var kv in env) psi.EnvironmentVariables[kv.Key]=kv.Value; var p=new Process{StartInfo=psi}; var log=Path.Combine(LogDir,stamp+"-"+name+".log"); p.OutputDataReceived+=(s,e)=>{if(e.Data!=null) File.AppendAllText(log,e.Data+Environment.NewLine);}; p.ErrorDataReceived+=(s,e)=>{if(e.Data!=null) File.AppendAllText(log,e.Data+Environment.NewLine);}; p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); lock(owned) owned.Add(p); return p; }
     void RunBlocking(string file,string args,string cwd,string name) { var p=StartOwned(file,args,cwd,name,null); p.WaitForExit(); if(p.ExitCode!=0) throw new Exception(name+" gagal. Lihat log."); lock(owned) owned.Remove(p); }
     string RunCapture(string file,string args,string cwd) { var psi=new ProcessStartInfo(file,args){WorkingDirectory=cwd,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true}; using(var p=Process.Start(psi)){string x=p.StandardOutput.ReadToEnd();p.WaitForExit();return x;} }
