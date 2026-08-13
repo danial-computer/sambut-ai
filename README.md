@@ -59,13 +59,12 @@ A bundle is loaded only when `SAMBUT_MODEL_PATH` names a real Keras artifact acc
 
 The R0 `SIGN_UNKNOWN` behavior is threshold rejection, not a fabricated supervised class. Legacy five-class speech/sign behavior is not mounted in the production API.
 
-## Only supported training path
+## Future human-data research path (not the active P8.3 runtime)
 
-No dataset is bundled and no public dataset inspected for P7B.1 contained all
-three exact R0 semantics. Do not rename unrelated signs to fill the gap. Target
-recording and training are blocked until all three definitions are `VALIDATED`
-or `VALIDATED_WITH_REGIONAL_NOTE` by a qualified Deaf/BISINDO validator for one
-explicit target region.
+The following collector/Keras pipeline is retained for a future independently
+validated human-video research track. It is not required to start or reproduce
+the active public-data YOLO detector, and its outputs must not be substituted
+for the checked-in P8.3 artifact without repeating the evidence gates.
 
 1. Copy `examples/sign_definitions.example.json` outside the repository and
    fill every reference, validator, region, form, and permission field without
