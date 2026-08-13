@@ -21,10 +21,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from ultralytics import YOLO
 from detector_service.diagnostics import classify_diagnostic
+from detector_service.temporal import aggregate_temporal
 
 MODEL_PATH = Path(os.getenv("SAMBUT_DETECTOR_MODEL", Path(__file__).parents[1] / "artifacts" / "sign-new-v9-yolo11n.pt"))
 CONFIDENCE_THRESHOLD = float(os.getenv("SAMBUT_DETECTOR_CONFIDENCE", "0.50"))
-MIN_TARGET_FRAMES = int(os.getenv("SAMBUT_DETECTOR_MIN_FRAMES", "3"))
+MIN_TARGET_FRAMES = int(os.getenv("SAMBUT_DETECTOR_MIN_FRAMES", "6"))
+MIN_CONSECUTIVE_FRAMES = int(os.getenv("SAMBUT_DETECTOR_MIN_CONSECUTIVE", "3"))
+MIN_WINDOW_SHARE = float(os.getenv("SAMBUT_DETECTOR_MIN_WINDOW_SHARE", "0.20"))
 DOMINANT_SHARE = float(os.getenv("SAMBUT_DETECTOR_DOMINANT_SHARE", "0.70"))
 DIAGNOSTIC_FLOOR = float(os.getenv("SAMBUT_DETECTOR_DIAGNOSTIC_FLOOR", "0.05"))
 DEV_DIAGNOSTICS = os.getenv("SAMBUT_DEV_DIAGNOSTICS", "0") == "1"
@@ -84,15 +87,17 @@ class CalibrationDecisionRequest(BaseModel):
     accepted: bool
 
 
-def aggregate_votes(votes: list[tuple[str, float]]) -> tuple[str, str, float]:
-    if len(votes) < MIN_TARGET_FRAMES:
-        return "UNKNOWN", "SIGN_UNKNOWN", 0.0
-    counts = Counter(label for label, _ in votes)
-    label, count = counts.most_common(1)[0]
-    if count / len(votes) < DOMINANT_SHARE:
-        return "UNKNOWN", "SIGN_UNKNOWN", 0.0
-    confidence = sum(value for name, value in votes if name == label) / count
-    return "MATCHED", TARGETS[label], confidence
+def aggregate_votes(frame_votes: list[tuple[str, float] | None]) -> tuple[str, str, float, dict]:
+    label, confidence, detail = aggregate_temporal(
+        frame_votes,
+        minimum_support=MIN_TARGET_FRAMES,
+        minimum_consecutive=MIN_CONSECUTIVE_FRAMES,
+        minimum_window_share=MIN_WINDOW_SHARE,
+        minimum_class_purity=DOMINANT_SHARE,
+    )
+    if label is None:
+        return "UNKNOWN", "SIGN_UNKNOWN", 0.0, detail
+    return "MATCHED", TARGETS[label], confidence, detail
 
 
 def decode_frames(frames: list[str]) -> list[np.ndarray]:
@@ -126,7 +131,19 @@ model_sha256 = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()
 
 @app.get("/health")
 def health():
-    return {"ready": True, "model_id": MODEL_ID, "model_sha256": model_sha256, "confidence_threshold": CONFIDENCE_THRESHOLD, "minimum_target_frames": MIN_TARGET_FRAMES, "dominant_share": DOMINANT_SHARE}
+    return {
+        "ready": True,
+        "model_id": MODEL_ID,
+        "model_sha256": model_sha256,
+        "confidence_threshold": CONFIDENCE_THRESHOLD,
+        "temporal_rule": {
+            "window_frames": 30,
+            "minimum_target_frames": MIN_TARGET_FRAMES,
+            "minimum_consecutive_frames": MIN_CONSECUTIVE_FRAMES,
+            "minimum_window_share": MIN_WINDOW_SHARE,
+            "minimum_class_purity": DOMINANT_SHARE,
+        },
+    }
 
 
 @app.post("/predict")
@@ -137,7 +154,7 @@ def predict(body: FrameRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     started = perf_counter()
     results = model.predict(images, imgsz=320, conf=CONFIDENCE_THRESHOLD, device="cpu", verbose=False)
-    votes: list[tuple[str, float]] = []
+    frame_votes: list[tuple[str, float] | None] = []
     for result in results:
         frame_targets = []
         for class_id, confidence in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist()):
@@ -146,9 +163,11 @@ def predict(body: FrameRequest):
                 frame_targets.append((label, float(confidence)))
         distinct = {label for label, _ in frame_targets}
         if len(distinct) == 1:
-            votes.append(max(frame_targets, key=lambda item: item[1]))
-    status, intent, confidence = aggregate_votes(votes)
-    return {"status": status, "intent": intent, "confidence": confidence, "latency_ms": round((perf_counter() - started) * 1000), "target_vote_frames": len(votes)}
+            frame_votes.append(max(frame_targets, key=lambda item: item[1]))
+        else:
+            frame_votes.append(None)
+    status, intent, confidence, temporal = aggregate_votes(frame_votes)
+    return {"status": status, "intent": intent, "confidence": confidence, "latency_ms": round((perf_counter() - started) * 1000), "target_vote_frames": sum(v is not None for v in frame_votes), "temporal": temporal}
 
 
 @app.post("/diagnose")
@@ -166,7 +185,7 @@ def run_diagnostic(body: DiagnosticFrameRequest) -> dict:
     started = perf_counter()
     results = model.predict(images, imgsz=body.detector_imgsz, conf=DIAGNOSTIC_FLOOR, device="cpu", verbose=False)
     per_frame: list[dict] = []
-    votes: list[tuple[str, float]] = []
+    frame_votes: list[tuple[str, float] | None] = []
     for index, (image, result) in enumerate(zip(images, results)):
         frame_detections = []
         frame_targets = []
@@ -185,7 +204,9 @@ def run_diagnostic(body: DiagnosticFrameRequest) -> dict:
                 frame_targets.append((folded, float(confidence)))
         distinct = {label for label, _ in frame_targets}
         if len(distinct) == 1:
-            votes.append(max(frame_targets, key=lambda item: item[1]))
+            frame_votes.append(max(frame_targets, key=lambda item: item[1]))
+        else:
+            frame_votes.append(None)
         per_frame.append({
             "index": index,
             "width": int(image.shape[1]),
@@ -193,16 +214,23 @@ def run_diagnostic(body: DiagnosticFrameRequest) -> dict:
             "detections": frame_detections,
             "top_below_threshold": next((item for item in frame_detections if not item["above_production_threshold"]), None),
         })
-    status, intent, confidence = aggregate_votes(votes)
+    votes = [vote for vote in frame_votes if vote is not None]
+    status, intent, confidence, temporal = aggregate_votes(frame_votes)
     counts = Counter(label for label, _ in votes)
     dominant_count = counts.most_common(1)[0][1] if counts else 0
+    failure_category = None if status == "MATCHED" else classify_diagnostic(
+        per_frame, votes, MIN_TARGET_FRAMES, DOMINANT_SHARE
+    )
+    if status != "MATCHED" and votes and failure_category == "OTHER":
+        failure_category = "TEMPORAL_CONSENSUS_FAIL"
     decision = {
         "status": status,
         "intent": intent,
         "confidence": confidence,
         "target_vote_count": len(votes),
         "dominant_share": round(dominant_count / len(votes), 4) if votes else 0.0,
-        "failure_category": None if status == "MATCHED" else classify_diagnostic(per_frame, votes, MIN_TARGET_FRAMES, DOMINANT_SHARE),
+        "failure_category": failure_category,
+        "temporal": temporal,
     }
     dimensions = sorted({f"{frame['width']}x{frame['height']}" for frame in per_frame})
     return {

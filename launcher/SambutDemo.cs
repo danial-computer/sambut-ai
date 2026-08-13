@@ -20,28 +20,30 @@ namespace SambutDemo {
     readonly string LogDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SAMBUT Demo", "logs");
     readonly Dictionary<string, Label> status = new Dictionary<string, Label>();
     readonly List<Process> owned = new List<Process>();
-    Button startButton, rehearsalButton;
+    Button startButton, rehearsalButton, architectureButton;
 
     public MainForm() {
-      Text = "SAMBUT Demo"; Size = new Size(560, 450); StartPosition = FormStartPosition.CenterScreen; Font = new Font("Segoe UI", 10); BackColor = Color.White;
+      Text = "SAMBUT Demo"; Size = new Size(560, 510); StartPosition = FormStartPosition.CenterScreen; Font = new Font("Segoe UI", 10); BackColor = Color.White;
       var title = new Label { Text = "SAMBUT Demo", Font = new Font("Segoe UI Semibold", 20), AutoSize = true, Location = new Point(28, 22) }; Controls.Add(title);
       string[] rows = { "Detector", "Backend", "Frontend", "Model", "Camera permission" };
       for (int i=0;i<rows.Length;i++) { Controls.Add(new Label { Text=rows[i], AutoSize=true, Location=new Point(32,82+i*35) }); var value=new Label { Text="Belum diperiksa", AutoSize=true, ForeColor=Color.DimGray, Location=new Point(220,82+i*35) }; status[rows[i]]=value; Controls.Add(value); }
       startButton = MakeButton("Start SAMBUT", 30, 275, 150, StartClicked); Controls.Add(startButton);
       rehearsalButton = MakeButton("Latihan & Uji Isyarat", 195, 275, 315, RehearsalClicked); Controls.Add(rehearsalButton);
-      Controls.Add(MakeButton("Camera Setup", 30, 330, 150, CameraSetup));
-      Controls.Add(MakeButton("Stop SAMBUT", 195, 330, 150, delegate { StopOwned(); }));
+      architectureButton = MakeButton("Audit Kamera P8.7 (A/B)", 30, 330, 480, ArchitectureClicked); Controls.Add(architectureButton);
+      Controls.Add(MakeButton("Camera Setup", 30, 385, 150, CameraSetup));
+      Controls.Add(MakeButton("Stop SAMBUT", 195, 385, 150, delegate { StopOwned(); }));
       FormClosing += OnClosing;
       RefreshCameraPresence();
     }
 
     Button MakeButton(string text, int x, int y, int width, EventHandler handler) { var b=new Button { Text=text, Location=new Point(x,y), Size=new Size(width,42), FlatStyle=FlatStyle.System }; b.Click+=handler; return b; }
     void Set(string row, string value, bool ok) { if (InvokeRequired) { BeginInvoke(new Action<string,string,bool>(Set), row,value,ok); return; } status[row].Text=value; status[row].ForeColor=ok?Color.SeaGreen:Color.Firebrick; }
-    void StartClicked(object sender, EventArgs e) { RunStackAction(false); }
-    void RehearsalClicked(object sender, EventArgs e) { RunStackAction(true); }
-    void RunStackAction(bool rehearsal) { startButton.Enabled=false; rehearsalButton.Enabled=false; Task.Run(async delegate { try { await StartStack(rehearsal); } catch(Exception ex) { MessageBox.Show(ex.Message,"SAMBUT gagal",MessageBoxButtons.OK,MessageBoxIcon.Error); StopOwned(); } finally { BeginInvoke(new Action(delegate { startButton.Enabled=true; rehearsalButton.Enabled=true; })); } }); }
+    void StartClicked(object sender, EventArgs e) { RunStackAction("normal"); }
+    void RehearsalClicked(object sender, EventArgs e) { RunStackAction("rehearsal"); }
+    void ArchitectureClicked(object sender, EventArgs e) { RunStackAction("architecture"); }
+    void RunStackAction(string mode) { startButton.Enabled=false; rehearsalButton.Enabled=false; architectureButton.Enabled=false; Task.Run(async delegate { try { await StartStack(mode); } catch(Exception ex) { MessageBox.Show(ex.Message,"SAMBUT gagal",MessageBoxButtons.OK,MessageBoxIcon.Error); StopOwned(); } finally { BeginInvoke(new Action(delegate { startButton.Enabled=true; rehearsalButton.Enabled=true; architectureButton.Enabled=true; })); } }); }
 
-    async Task StartStack(bool rehearsal) {
+    async Task StartStack(string mode) {
       Directory.CreateDirectory(LogDir);
       RequireBranch(Ai); RequireBranch(Fe);
       if (!File.Exists(Path.Combine(Ai,@"artifacts\sign-new-v9-yolo11n.pt"))) throw new Exception("Model detector tidak ditemukan.");
@@ -66,7 +68,8 @@ namespace SambutDemo {
         StartOwned(npm,"run start -- -p 3000",Fe,"frontend",new Dictionary<string,string>{{"NEXT_PUBLIC_SAMBUT_API_URL","http://127.0.0.1:7860"},{"NEXT_PUBLIC_DETECTOR_URL","http://127.0.0.1:7870"}}); Set("Frontend","Memulai...",false);
         await WaitText("http://127.0.0.1:3000/staff",60); Set("Frontend","Siap",true);
       }
-      if (rehearsal) { OpenChrome("http://127.0.0.1:3000/dev/sign-rehearsal?guided=1"); RefreshCameraPresence(); return; }
+      if (mode == "rehearsal") { OpenChrome("http://127.0.0.1:3000/dev/sign-rehearsal?guided=1"); RefreshCameraPresence(); return; }
+      if (mode == "architecture") { OpenChrome("http://127.0.0.1:3000/dev/sign-architecture"); RefreshCameraPresence(); return; }
       var created=Post("http://127.0.0.1:7860/api/v1/sessions","{}");
       var json=new JavaScriptSerializer(); var session=json.Deserialize<Dictionary<string,object>>(created);
       string sid=(string)session["session_id"], staff=(string)session["staff_token"], code=(string)session["join_code"];
