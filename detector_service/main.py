@@ -8,6 +8,7 @@ import json
 import os
 import re
 import threading
+import uuid
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +32,11 @@ REHEARSAL_DIR = Path(os.getenv(
     "SAMBUT_REHEARSAL_DIR",
     Path(os.getenv("LOCALAPPDATA", Path.cwd())) / "SAMBUT Demo" / "rehearsal-runs",
 ))
+CALIBRATION_DIR = Path(os.getenv(
+    "SAMBUT_CALIBRATION_DIR",
+    Path(os.getenv("LOCALAPPDATA", Path.cwd())) / "SAMBUT Demo" / "calibration-runs",
+))
+CALIBRATION_UNLOCKED = os.getenv("SAMBUT_CALIBRATION_UNLOCKED", "0") == "1"
 MODEL_ID = "sign-new-v9-yolo11n-local"
 TARGETS = {"iya": "SIGN_YES", "tidak": "SIGN_NO", "tolong": "SIGN_HELP"}
 REHEARSAL_CLASSES = {"Iya", "Tidak", "Tolong", "Neutral"}
@@ -62,6 +68,20 @@ class RehearsalAttemptRequest(DiagnosticFrameRequest):
     capture_height: int = Field(ge=1, le=4320)
     crop_size: int = Field(default=640, ge=1, le=2048)
     attempt_kind: str = Field(default="PRIMARY", pattern="^(PRIMARY|RETRY)$")
+
+
+class CalibrationCaptureRequest(DiagnosticFrameRequest):
+    run_id: str = Field(min_length=8, max_length=80)
+    intended_class: str = Field(pattern="^(Iya|Tidak|Tolong)$")
+    camera_label: str = Field(max_length=200)
+    capture_width: int = Field(ge=1, le=7680)
+    capture_height: int = Field(ge=1, le=4320)
+
+
+class CalibrationDecisionRequest(BaseModel):
+    run_id: str = Field(min_length=8, max_length=80)
+    burst_id: str = Field(min_length=8, max_length=80)
+    accepted: bool
 
 
 def aggregate_votes(votes: list[tuple[str, float]]) -> tuple[str, str, float]:
@@ -255,3 +275,82 @@ def rehearsal_attempt(body: RehearsalAttemptRequest):
     diagnostic = run_diagnostic(body)
     row = _record_rehearsal(body, diagnostic)
     return {"persisted": True, "frames_retained": False, "row": row, **diagnostic}
+
+
+def _require_calibration() -> None:
+    if not DEV_DIAGNOSTICS or not CALIBRATION_UNLOCKED:
+        raise HTTPException(status_code=404, detail="Calibration is locked")
+
+
+def _safe_run_path(run_id: str) -> Path:
+    if not RUN_ID_PATTERN.fullmatch(run_id):
+        raise HTTPException(status_code=422, detail="Invalid calibration run_id")
+    return CALIBRATION_DIR / run_id
+
+
+@app.get("/calibration/status")
+def calibration_status():
+    return {
+        "unlocked": bool(DEV_DIAGNOSTICS and CALIBRATION_UNLOCKED),
+        "status": "SINGLE_OPERATOR_CALIBRATION_ONLY",
+        "linguistic_validation": False,
+        "raw_storage": "local-only",
+    }
+
+
+@app.post("/calibration/capture")
+def calibration_capture(body: CalibrationCaptureRequest):
+    _require_calibration()
+    run_path = _safe_run_path(body.run_id)
+    diagnostic = run_diagnostic(body)
+    images = decode_frames(body.frames)
+    burst_id = "burst-" + uuid.uuid4().hex[:12]
+    burst_path = run_path / burst_id
+    burst_path.mkdir(parents=True, exist_ok=False)
+    frame_rows = []
+    for index, (frame, detail) in enumerate(zip(body.frames, diagnostic["per_frame"])):
+        payload = base64.b64decode(frame.split(",", 1)[1])
+        frame_name = f"frame-{index:02d}.jpg"
+        (burst_path / frame_name).write_bytes(payload)
+        detections = detail["detections"]
+        proposal = max(detections, key=lambda item: item["confidence"], default=None)
+        frame_rows.append({"file": frame_name, "proposal": proposal})
+    review_proposal = max(
+        (row["proposal"] for row in frame_rows if row["proposal"]),
+        key=lambda item: item["confidence"],
+        default=None,
+    )
+    metadata = {
+        "schema_version": "sambut-p86-calibration-v1",
+        "run_id": body.run_id,
+        "burst_id": burst_id,
+        "intended_class": body.intended_class,
+        "camera_label": body.camera_label,
+        "capture_resolution": [body.capture_width, body.capture_height],
+        "crop_size": [640, 640],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "review_status": "PENDING",
+        "annotation_policy": "highest-confidence existing detector box proposal; human accept/reject",
+        "frames": frame_rows,
+        "diagnostic_decision": diagnostic["decision"],
+    }
+    (burst_path / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return {"burst_id": burst_id, "proposal_box": review_proposal["box_xyxy"] if review_proposal else None, "diagnostic": diagnostic["decision"], "raw_frames_retained_locally": True}
+
+
+@app.post("/calibration/decision")
+def calibration_decision(body: CalibrationDecisionRequest):
+    _require_calibration()
+    if not RUN_ID_PATTERN.fullmatch(body.burst_id):
+        raise HTTPException(status_code=422, detail="Invalid burst_id")
+    metadata_path = _safe_run_path(body.run_id) / body.burst_id / "metadata.json"
+    if not metadata_path.exists():
+        raise HTTPException(status_code=404, detail="Calibration burst not found")
+    with _rehearsal_lock:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if metadata["review_status"] != "PENDING":
+            raise HTTPException(status_code=409, detail="Calibration burst already reviewed")
+        metadata["review_status"] = "ACCEPTED" if body.accepted else "REJECTED"
+        metadata["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+        metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return {"burst_id": body.burst_id, "review_status": metadata["review_status"]}
