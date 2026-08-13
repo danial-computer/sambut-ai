@@ -7,7 +7,7 @@ This FastAPI service is the authoritative, single-instance R0 workflow service f
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m uvicorn api.main:app --host 127.0.0.1 --port 7860
+.venv\Scripts\python -m uvicorn api.main:app --host 0.0.0.0 --port 7860
 ```
 
 Health: `http://127.0.0.1:7860/health`
@@ -16,13 +16,14 @@ Tests:
 
 ```powershell
 .venv\Scripts\python -m pytest -q
+.venv\Scripts\python scripts\runtime_probe.py
 ```
 
 Copy `.env.example` values into the deployment environment. CORS must list exact frontend origins.
 
 ## Model bundle gate
 
-No checkpoint is included. Without a legitimate R0 bundle, `/health` reports `model_loaded=false` and every prediction returns `MODEL_UNAVAILABLE`; semantic workflow state does not advance.
+No checkpoint is included. Under the emergency public-dataset policy, a detector may be used only when its licensed artifact or training dataset is reproducibly acquired. Without one, `/health` reports `model_loaded=false` and every prediction returns `MODEL_UNAVAILABLE`; semantic workflow state does not advance.
 
 A bundle is loaded only when `SAMBUT_MODEL_PATH` names a real Keras artifact accompanied by `model_metadata.json` that locks:
 
