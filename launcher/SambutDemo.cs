@@ -57,11 +57,9 @@ namespace SambutDemo {
       } else {
         string rehearsalDir=Path.Combine(Root,@"submission-control\P86\rehearsal-runs");
         string calibrationDir=Path.Combine(Root,@"submission-control\P86\calibration-runs");
-        string candidateModel=Path.Combine(Root,@"submission-control\P86\training-runs\sign-new-v9-alven-calibration\weights\best.pt");
-        if(!File.Exists(candidateModel)) throw new Exception("Model kandidat kalibrasi tidak ditemukan.");
-        var detectorEnv=new Dictionary<string,string>{{"SAMBUT_DEV_DIAGNOSTICS","1"},{"SAMBUT_REHEARSAL_DIR",rehearsalDir},{"SAMBUT_CALIBRATION_UNLOCKED","1"},{"SAMBUT_CALIBRATION_DIR",calibrationDir},{"SAMBUT_DETECTOR_MODEL",candidateModel},{"SAMBUT_DETECTOR_MODEL_ID","sign-new-v9-alven-calibration-candidate"}};
+        var detectorEnv=new Dictionary<string,string>{{"SAMBUT_DEV_DIAGNOSTICS","1"},{"SAMBUT_REHEARSAL_DIR",rehearsalDir},{"SAMBUT_CALIBRATION_UNLOCKED","1"},{"SAMBUT_CALIBRATION_DIR",calibrationDir}};
         StartOwned(DetectorPython,"-m uvicorn detector_service.main:app --host 127.0.0.1 --port 7870",Ai,"detector",detectorEnv); Set("Detector","Memulai...",false);
-        await WaitJson("http://127.0.0.1:7870/health","\"ready\":true",90); Set("Detector","Siap",true); Set("Model","calibration candidate",true);
+        await WaitJson("http://127.0.0.1:7870/health","\"ready\":true",90); Set("Detector","Siap",true); Set("Model","sign-new-v9-yolo11n-local",true);
         var backendEnv=new Dictionary<string,string>{{"SAMBUT_DETECTOR_URL","http://127.0.0.1:7870"},{"SAMBUT_LOCAL_DEMO","1"}};
         StartOwned(BackendPython,"-m uvicorn api.main:app --host 127.0.0.1 --port 7860",Ai,"backend",backendEnv); Set("Backend","Memulai...",false);
         await WaitJson("http://127.0.0.1:7860/ready","\"ready\":true",60); Set("Backend","Siap",true);
