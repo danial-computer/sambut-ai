@@ -37,7 +37,7 @@ CALIBRATION_DIR = Path(os.getenv(
     Path(os.getenv("LOCALAPPDATA", Path.cwd())) / "SAMBUT Demo" / "calibration-runs",
 ))
 CALIBRATION_UNLOCKED = os.getenv("SAMBUT_CALIBRATION_UNLOCKED", "0") == "1"
-MODEL_ID = "sign-new-v9-yolo11n-local"
+MODEL_ID = os.getenv("SAMBUT_DETECTOR_MODEL_ID", "sign-new-v9-yolo11n-local")
 TARGETS = {"iya": "SIGN_YES", "tidak": "SIGN_NO", "tolong": "SIGN_HELP"}
 REHEARSAL_CLASSES = {"Iya", "Tidak", "Tolong", "Neutral"}
 RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
