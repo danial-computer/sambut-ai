@@ -117,11 +117,16 @@ async def predict_sign(
                 confidence=None,
                 latency_ms=None,
             )
-        if body.landmarks is not None:
+        if inference.input_mode == "frames":
+            if body.frames is None:
+                raise InvalidModelInputError("The configured detector requires JPEG frames")
+            prediction = inference.predict_frames(body.frames)
+        elif body.landmarks is not None:
             landmarks = np.asarray([frame.root for frame in body.landmarks], dtype=np.float32)
+            prediction = inference.predict(landmarks)
         else:
             landmarks = frames_to_landmarks(body.frames or [])
-        prediction = inference.predict(landmarks)
+            prediction = inference.predict(landmarks)
         if prediction.status is PredictionStatus.UNKNOWN:
             snapshot = request.app.state.sessions.record_unknown(session)
             await request.app.state.websockets.broadcast(session_id, snapshot)

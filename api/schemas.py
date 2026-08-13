@@ -106,6 +106,8 @@ class HealthResponse(BaseModel):
     model_sha256: str | None
     version: str
     supported_intents: list[str]
+    inference_backend: str
+    model_id: str | None
 
 
 class ReadyResponse(BaseModel):

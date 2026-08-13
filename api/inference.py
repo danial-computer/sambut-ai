@@ -8,10 +8,11 @@ from pathlib import Path
 from time import perf_counter
 
 import joblib
+import httpx
 import numpy as np
 
 from api.domain import PredictionStatus, SignIntent
-from config import MODEL_PATH, SEQUENCE_LENGTH, TOTAL_FEATURE_DIM
+from config import DETECTOR_URL, MODEL_PATH, SEQUENCE_LENGTH, TOTAL_FEATURE_DIM
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,7 @@ class Prediction:
 class SignLanguageInference:
     """Strict R0 artifact adapter. Absence or incompatibility always fails closed."""
 
-    def __init__(self, model_path: str | None = MODEL_PATH):
+    def __init__(self, model_path: str | None = MODEL_PATH, detector_url: str | None = DETECTOR_URL):
         self.model = None
         self.scaler = None
         self.model_path: Path | None = None
@@ -77,8 +78,33 @@ class SignLanguageInference:
         self.model_sha256: str | None = None
         self.threshold: float | None = None
         self.load_error: str | None = "MODEL_NOT_CONFIGURED"
-        if model_path:
+        self.input_mode = "landmarks"
+        self.backend_type = "keras-landmark"
+        self.detector_url: str | None = None
+        self.model_id: str | None = None
+        if detector_url:
+            self._connect_detector(detector_url)
+        elif model_path:
             self._load_bundle(Path(model_path))
+
+    def _connect_detector(self, detector_url: str) -> None:
+        try:
+            base = detector_url.rstrip("/")
+            response = httpx.get(f"{base}/health", timeout=10.0)
+            response.raise_for_status()
+            metadata = response.json()
+            if metadata.get("ready") is not True:
+                raise ValueError("detector health is not ready")
+            self.detector_url = base
+            self.input_mode = "frames"
+            self.backend_type = "frame-detector-service"
+            self.model_id = str(metadata["model_id"])
+            self.model_version = self.model_id
+            self.model_sha256 = str(metadata["model_sha256"])
+            self.threshold = float(metadata["confidence_threshold"])
+            self.load_error = None
+        except Exception as exc:
+            self.load_error = f"DETECTOR_UNAVAILABLE: {exc}"
 
     def _load_bundle(self, configured_path: Path) -> None:
         try:
@@ -119,7 +145,25 @@ class SignLanguageInference:
             self.load_error = f"MODEL_BUNDLE_INVALID: {exc}"
 
     def is_ready(self) -> bool:
-        return self.model is not None and self.threshold is not None
+        return (self.detector_url is not None or self.model is not None) and self.threshold is not None
+
+    def predict_frames(self, frames: list[str]) -> Prediction:
+        if not self.is_ready() or not self.detector_url:
+            raise ModelUnavailableError(self.load_error or "MODEL_UNAVAILABLE")
+        started = perf_counter()
+        try:
+            response = httpx.post(f"{self.detector_url}/predict", json={"frames": frames}, timeout=45.0)
+            if response.status_code == 422:
+                raise InvalidModelInputError(str(response.json().get("detail", "Invalid frames")))
+            response.raise_for_status()
+            result = response.json()
+        except InvalidModelInputError:
+            raise
+        except Exception as exc:
+            raise ModelUnavailableError(f"DETECTOR_REQUEST_FAILED: {exc}") from exc
+        status = PredictionStatus(result["status"])
+        intent = SignIntent(result["intent"])
+        return Prediction(status, intent, float(result.get("confidence") or 0.0), round((perf_counter() - started) * 1000))
 
     def predict(self, landmark_sequence: np.ndarray) -> Prediction:
         if not self.is_ready():

@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="SAMBUT R0 service",
     description="Server-authoritative R0 workflow and fail-closed sign recognition",
-    version="0.2.0-p7b",
+    version="0.3.0-p82",
     lifespan=lifespan,
 )
 
@@ -65,8 +65,10 @@ async def health_check():
         model_loaded=inference.is_ready(),
         model_version=inference.model_version,
         model_sha256=inference.model_sha256,
-        version="0.2.0-p7b",
+        version="0.3.0-p82",
         supported_intents=["SIGN_YES", "SIGN_NO", "SIGN_HELP", "SIGN_UNKNOWN"],
+        inference_backend=inference.backend_type,
+        model_id=inference.model_id,
     )
 
 

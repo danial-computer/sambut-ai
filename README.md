@@ -1,16 +1,24 @@
-# SAMBUT R0 backend and AI adapter
+# SAMBUT R0 workflow backend and public-data detector
 
 This FastAPI service is the authoritative, single-instance R0 workflow service for the P7B competition demo. It creates and joins sessions, validates role-scoped transitions, enforces version/idempotency/TTL rules, broadcasts snapshots over WebSocket, and invokes sign recognition without letting the model decide workflow state.
 
-## Run
+## P8.2 local run (three processes)
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m uvicorn api.main:app --host 0.0.0.0 --port 7860
+python -m venv .venv-backend
+.venv-backend\Scripts\python -m pip install -r requirements.txt
+python -m venv .venv-detector
+.venv-detector\Scripts\python -m pip install -r requirements-detector.txt
+
+$env:SAMBUT_DETECTOR_MODEL="$PWD\artifacts\sign-new-v9-yolo11n.pt"
+.venv-detector\Scripts\python -m uvicorn detector_service.main:app --host 127.0.0.1 --port 7870
+
+$env:SAMBUT_DETECTOR_URL="http://127.0.0.1:7870"
+.venv-backend\Scripts\python -m uvicorn api.main:app --host 127.0.0.1 --port 7860
 ```
 
-Health: `http://127.0.0.1:7860/health`
+Detector health: `http://127.0.0.1:7870/health`. Backend health and readiness:
+`http://127.0.0.1:7860/health` and `http://127.0.0.1:7860/ready`.
 
 Tests:
 
@@ -21,9 +29,25 @@ Tests:
 
 Copy `.env.example` values into the deployment environment. CORS must list exact frontend origins.
 
-## Model bundle gate
+## Active public-data detector
 
-No checkpoint is included. Under the emergency public-dataset policy, a detector may be used only when its licensed artifact or training dataset is reproducibly acquired. Without one, `/health` reports `model_loaded=false` and every prediction returns `MODEL_UNAVAILABLE`; semantic workflow state does not advance.
+The checked-in P8.2 artifact is a locally trained YOLO11n detector derived from
+Roboflow Universe `cappstone-bismillah/sign_new`, dataset version 9 (CC BY 4.0).
+Only `Iya`, `Tidak`, and `Tolong` are mapped to the three workflow intents; every
+other dataset class is non-target evidence and must resolve to `SIGN_UNKNOWN`.
+This is public-dataset-grounded evidence, not qualified BISINDO validation and
+not a claim of general sign-language translation. See `artifacts/SIGN_NEW_LICENSE.md`.
+
+The detector accepts exactly 30 real JPEG frames. It requires at least three
+target-bearing frames and a 0.70 dominant share after a validation/OOD-selected
+0.50 confidence threshold. Ambiguous, malformed, conflicting, and non-target
+input fails closed. The workflow backend remains the sole state authority.
+
+## Legacy Keras bundle gate
+
+The older landmark adapter remains only for compatibility. Without either a
+valid detector service or strict Keras bundle, `/health` reports
+`model_loaded=false` and prediction fails closed.
 
 A bundle is loaded only when `SAMBUT_MODEL_PATH` names a real Keras artifact accompanied by `model_metadata.json` that locks:
 
