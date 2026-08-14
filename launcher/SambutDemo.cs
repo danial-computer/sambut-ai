@@ -52,7 +52,7 @@ namespace SambutDemo {
       string npm=FindNpm();
       if (!Directory.Exists(Path.Combine(Fe,"node_modules"))) RunBlocking(npm,"ci",Fe,"npm-ci");
       if (!Directory.Exists(Path.Combine(Fe,".next"))) RunBlocking(npm,"run build",Fe,"frontend-build");
-      bool detectorUp=IsHealthy("http://127.0.0.1:7870/health"), backendUp=IsHealthy("http://127.0.0.1:7860/ready"), frontendUp=IsHealthy("http://127.0.0.1:3000/staff");
+      bool detectorUp=IsHealthyP87Detector(), backendUp=IsHealthy("http://127.0.0.1:7860/ready"), frontendUp=IsHealthy(mode == "architecture" ? "http://127.0.0.1:3000/dev/sign-architecture" : "http://127.0.0.1:3000/staff");
       if (detectorUp || backendUp || frontendUp) {
         if (!(detectorUp && backendUp && frontendUp)) throw new Exception("Stack parsial terdeteksi. Gunakan Stop SAMBUT atau tutup proses pada port 7870/7860/3000.");
         Set("Detector","Siap (sudah berjalan)",true); Set("Backend","Siap (sudah berjalan)",true); Set("Frontend","Siap (sudah berjalan)",true); Set("Model","sign-new-v9-yolo11n-local",true);
@@ -61,7 +61,7 @@ namespace SambutDemo {
         string calibrationDir=Path.Combine(Root,@"submission-control\P86\calibration-runs");
         var detectorEnv=new Dictionary<string,string>{{"SAMBUT_DEV_DIAGNOSTICS","1"},{"SAMBUT_REHEARSAL_DIR",rehearsalDir},{"SAMBUT_CALIBRATION_UNLOCKED","1"},{"SAMBUT_CALIBRATION_DIR",calibrationDir}};
         StartOwned(DetectorPython,"-m uvicorn detector_service.main:app --host 127.0.0.1 --port 7870",Ai,"detector",detectorEnv); Set("Detector","Memulai...",false);
-        await WaitJson("http://127.0.0.1:7870/health","\"ready\":true",90); Set("Detector","Siap",true); Set("Model","sign-new-v9-yolo11n-local",true);
+        await WaitJson("http://127.0.0.1:7870/health","\"temporal_rule\"",90); Set("Detector","Siap",true); Set("Model","sign-new-v9-yolo11n-local",true);
         var backendEnv=new Dictionary<string,string>{{"SAMBUT_DETECTOR_URL","http://127.0.0.1:7870"},{"SAMBUT_LOCAL_DEMO","1"}};
         StartOwned(BackendPython,"-m uvicorn api.main:app --host 127.0.0.1 --port 7860",Ai,"backend",backendEnv); Set("Backend","Memulai...",false);
         await WaitJson("http://127.0.0.1:7860/ready","\"ready\":true",60); Set("Backend","Siap",true);
@@ -89,6 +89,7 @@ namespace SambutDemo {
     async Task WaitJson(string url,string expected,int seconds) { for(int i=0;i<seconds*2;i++){try{if(Get(url).Contains(expected))return;}catch{} await Task.Delay(500);} throw new Exception("Health timeout: "+url); }
     async Task WaitText(string url,int seconds) { for(int i=0;i<seconds*2;i++){try{Get(url);return;}catch{} await Task.Delay(500);} throw new Exception("Frontend timeout."); }
     bool IsHealthy(string url){try{Get(url);return true;}catch{return false;}}
+    bool IsHealthyP87Detector(){try{return Get("http://127.0.0.1:7870/health").Contains("\"temporal_rule\"");}catch{return false;}}
     string Get(string url){using(var wc=new WebClient()){wc.Encoding=Encoding.UTF8;return wc.DownloadString(url);}}
     string Post(string url,string body){var req=(HttpWebRequest)WebRequest.Create(url);req.Method="POST";req.ContentType="application/json";byte[] data=Encoding.UTF8.GetBytes(body);using(var s=req.GetRequestStream())s.Write(data,0,data.Length);using(var res=req.GetResponse())using(var sr=new StreamReader(res.GetResponseStream()))return sr.ReadToEnd();}
     string FindChrome(){string[] paths={Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Google\Chrome\Application\chrome.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),@"Google\Chrome\Application\chrome.exe")};foreach(var p in paths)if(File.Exists(p))return p;return "msedge.exe";}
