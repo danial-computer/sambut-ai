@@ -47,6 +47,7 @@ async def main() -> None:
             f"/api/v1/sessions/{session_id}/sign/predict", headers=user_headers,
             json={"client_event_id": str(uuid4()), "expected_version": reconnect["version"], "landmarks": [[0.0] * 261 for _ in range(30)]},
         )
+        after_invalid_input = (await client.get(f"/api/v1/sessions/{session_id}", headers=user_headers)).json()
 
         async def advance(token_headers: dict[str, str], event_type: str, version: int, payload: dict | None = None) -> dict:
             response = await client.post(
@@ -76,7 +77,7 @@ async def main() -> None:
         current = await advance(user_headers, "NEXT_STEP_ACKNOWLEDGED", current["version"])
         current = await advance(headers, "SESSION_COMPLETED", current["version"])
         second_complete = current["workflow_state"] == "COMPLETE" and current["encounter_number"] == 2
-    result = {"health": health, "ready": ready, "both_roles": snapshot["staff_connected"] and snapshot["user_connected"], "valid_event": valid.status_code == 200, "duplicate_idempotent": duplicate.json().get("duplicate") is True, "stale_rejected": stale.status_code == 409, "invalid_role_rejected": invalid_role.status_code == 403, "websocket_heartbeat_seconds": round(time.monotonic() - heartbeat_started, 1), "reconnect_snapshot": reconnect["workflow_state"] == "PURPOSE_TREATMENT_CHECK", "model_unavailable_holds": unavailable.json().get("status") == "MODEL_UNAVAILABLE", "first_encounter_complete": first_complete, "next_patient_clean": reset_clean, "second_encounter_complete": second_complete}
+    result = {"health": health, "ready": ready, "both_roles": snapshot["staff_connected"] and snapshot["user_connected"], "valid_event": valid.status_code == 200, "duplicate_idempotent": duplicate.json().get("duplicate") is True, "stale_rejected": stale.status_code == 409, "invalid_role_rejected": invalid_role.status_code == 403, "websocket_heartbeat_seconds": round(time.monotonic() - heartbeat_started, 1), "reconnect_snapshot": reconnect["workflow_state"] == "PURPOSE_TREATMENT_CHECK", "invalid_model_input_holds": unavailable.status_code == 422 and after_invalid_input["version"] == reconnect["version"], "first_encounter_complete": first_complete, "next_patient_clean": reset_clean, "second_encounter_complete": second_complete}
     print(json.dumps(result, indent=2))
     if not all(value for key, value in result.items() if key not in {"health", "ready", "websocket_heartbeat_seconds"}):
         raise SystemExit(1)
